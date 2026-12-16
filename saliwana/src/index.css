@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Outfit";
+  src: url("/assets/fonts/outfit.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  src: url("/assets/fonts/plus_jakarta_sans.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-hero: "Poppins", "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --color-sky-primary: #0284c7;
+  --color-sky-light: #7dd3fc;
+  --color-ice-container: #e0f2fe;
+  --color-deep-navy: #082f49;
+  --color-cerulean-secondary: #0ea5e9;
+  --color-mist-container: #d9eefc;
+  --color-ocean-tertiary: #2563eb;
+  --color-ocean-container: #dbeafe;
+  --color-ice-bg: #f3f9ff;
+  --color-soft-sky: #e6f3fd;
+  --color-sky-outline: #bdddf4;
+  --color-navy-text: #0f2438;
+  --color-slate-text: #4b6882;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: #f3f9ff;
+  color: #0f2438;
+  margin: 0;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: var(--font-display);
+}
+
+.font-hero {
+  font-family: var(--font-hero);
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

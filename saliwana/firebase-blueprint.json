@@ -1,0 +1,427 @@
+{
+  "entities": {
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Global application settings managed by Admin, including Padala, Pasabay, Pasuyo delivery pricing and Dingalan barangay pins.",
+      "type": "object",
+      "properties": {
+        "defaultDeliveryFee": { "type": "number", "description": "Padala base delivery fee (0-2.5km) in PHP." },
+        "padalaExtraPercentPerKm": { "type": "number", "description": "Extra percentage surcharge per km above 2.5km for Padala." },
+        "pasabayDiscountPercent": { "type": "number", "description": "Batch route discount percentage for Pasabay." },
+        "pasuyoBaseFee": { "type": "number", "description": "Dedicated rider full fare (0-3.0km) in PHP for Pasuyo." },
+        "pasuyoExtraPercentPerKm": { "type": "number", "description": "Extra percentage surcharge per km above 3.0km for Pasuyo." },
+        "barangayPins": { "type": "array", "description": "Admin-managed accurate Dingalan Route Pins (barangay/route coordinates)." },
+        "storeCategories": { "type": "array", "description": "Admin-managed allowed Merchant store categories." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["defaultDeliveryFee", "updatedAt"]
+    },
+    "DashboardBanner": {
+      "title": "DashboardBanner",
+      "description": "Admin-customizable banner image per screen or role.",
+      "type": "object",
+      "properties": {
+        "imageData": { "type": "string", "maxLength": 500000, "description": "Compressed JPEG data URL or image path." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of update." }
+      },
+      "required": ["imageData", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted admin marker document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Registered user profile with Dingalan pin, referral code, points, and approval status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "fullAddress": { "type": "string", "maxLength": 300 },
+        "barangay": { "type": "string", "maxLength": 120 },
+        "registeredRole": { "type": "string", "enum": ["CUSTOMER", "MERCHANT", "RIDER", "ADMIN"] },
+        "approvalStatus": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "BANNED"] },
+        "storeName": { "type": "string", "maxLength": 140 },
+        "storeCategory": { "type": "string", "maxLength": 80 },
+        "businessPermitNumber": { "type": "string", "maxLength": 80 },
+        "referralCode": { "type": "string", "maxLength": 40 },
+        "referredByCode": { "type": "string", "maxLength": 40 },
+        "referredByUserId": { "type": "string", "maxLength": 128 },
+        "points": { "type": "number" },
+        "referralPoints": { "type": "number" },
+        "referralCount": { "type": "number" },
+        "lastAwardedOrderId": { "type": "string", "maxLength": 128 },
+        "pinLat": { "type": "number" },
+        "pinLng": { "type": "number" },
+        "insideDingalan": { "type": "boolean" },
+        "rejectionOrBanReason": { "type": "string", "maxLength": 400 },
+        "activeDashboard": { "type": "string", "enum": ["CUSTOMER", "MERCHANT", "RIDER", "ADMIN"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "displayName", "email", "phone", "fullAddress", "barangay",
+        "registeredRole", "approvalStatus", "storeName", "storeCategory",
+        "pinLat", "pinLng", "insideDingalan", "rejectionOrBanReason",
+        "activeDashboard", "createdAt", "updatedAt"
+      ]
+    },
+    "ReferralRecord": {
+      "title": "ReferralRecord",
+      "description": "Unique referral code directory mapping normalized code to userId.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 40 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "ownerId", "createdAt"]
+    },
+    "ReferralClaim": {
+      "title": "ReferralClaim",
+      "description": "One-time referral bonus claim marker per new registrant.",
+      "type": "object",
+      "properties": {
+        "claimantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referrerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referralCode": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["claimantId", "referrerId", "referralCode", "createdAt"]
+    },
+    "VoucherOffer": {
+      "title": "VoucherOffer",
+      "description": "Admin-configured free delivery voucher offer purchasable with customer points.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 80 },
+        "pointsCost": { "type": "number" },
+        "description": { "type": "string", "maxLength": 300 },
+        "imageData": { "type": "string", "maxLength": 500000 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "pointsCost", "description", "active", "createdAt", "updatedAt"]
+    },
+    "UserVoucher": {
+      "title": "UserVoucher",
+      "description": "Single-use Free Delivery voucher owned by a customer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "offerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 80 },
+        "pointsCost": { "type": "number" },
+        "imageData": { "type": "string", "maxLength": 500000 },
+        "used": { "type": "boolean" },
+        "usedOrderId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "offerId", "title", "category", "pointsCost", "used", "usedOrderId", "createdAt", "updatedAt"]
+    },
+    "Store": {
+      "title": "Store",
+      "description": "Approved merchant food shop in Dingalan.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "category": { "type": "string", "maxLength": 80 },
+        "businessPermitNumber": { "type": "string", "maxLength": 80 },
+        "menuCategories": { "type": "array", "description": "Bounded list of menu category names (max 30)." },
+        "categoryPromos": { "type": "object", "description": "Per-category delivery promo ('NONE'|'FREE'|'HALF')." },
+        "description": { "type": "string", "maxLength": 500 },
+        "barangay": { "type": "string", "maxLength": 120 },
+        "prepTimeMins": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "storeLat": { "type": "number" },
+        "storeLng": { "type": "number" },
+        "openStatus": { "type": "boolean" },
+        "approved": { "type": "boolean" },
+        "ratingAvg": { "type": "number" },
+        "ratingCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "name", "category", "description", "barangay",
+        "prepTimeMins", "deliveryFee", "storeLat", "storeLng",
+        "openStatus", "approved", "ratingAvg", "ratingCount", "createdAt", "updatedAt"
+      ]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Merchant menu item belonging to a Store and category, with optional free sauces.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeName": { "type": "string", "maxLength": 140 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "price": { "type": "number" },
+        "imageData": { "type": "string", "maxLength": 500000 },
+        "sauceOptions": { "type": "array", "description": "Optional free sauce choices (max 15)." },
+        "available": { "type": "boolean" },
+        "popular": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "storeId", "ownerId", "storeName", "name", "description",
+        "category", "price", "imageData", "available", "popular", "createdAt", "updatedAt"
+      ]
+    },
+    "RiderProfile": {
+      "title": "RiderProfile",
+      "description": "Approved Dingalan delivery rider profile (non-PII), base pin, and live GPS status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "riderName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "vehicleType": { "type": "string", "maxLength": 60 },
+        "plateOrTag": { "type": "string", "maxLength": 40 },
+        "barangay": { "type": "string", "maxLength": 120 },
+        "baseLat": { "type": "number" },
+        "baseLng": { "type": "number" },
+        "online": { "type": "boolean" },
+        "currentLat": { "type": "number" },
+        "currentLng": { "type": "number" },
+        "completedDeliveries": { "type": "number" },
+        "totalEarnings": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "userId", "riderName", "vehicleType", "plateOrTag", "barangay",
+        "online", "currentLat", "currentLng", "completedDeliveries", "totalEarnings", "createdAt", "updatedAt"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Food delivery order with call verification, delivery tier, sequential rider offers, and live tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 20 },
+        "deliveryAddress": { "type": "string", "maxLength": 300 },
+        "deliveryNotes": { "type": "string", "maxLength": 300 },
+        "storeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeOwnerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeName": { "type": "string", "maxLength": 140 },
+        "riderId": { "type": "string", "maxLength": 128 },
+        "riderName": { "type": "string", "maxLength": 120 },
+        "riderVehicle": { "type": "string", "maxLength": 60 },
+        "riderPlateNumber": { "type": "string", "maxLength": 40 },
+        "itemsSummary": { "type": "string", "maxLength": 600 },
+        "items": { "type": "array", "description": "Bounded order line items (1..30)." },
+        "subtotal": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "merchantDeliverySubsidy": { "type": "number" },
+        "voucherId": { "type": "string", "maxLength": 128 },
+        "voucherDiscount": { "type": "number" },
+        "deliveryMethod": { "type": "string", "enum": ["PADALA", "PASABAY", "PASUYO"] },
+        "distanceKm": { "type": "number" },
+        "riderToStoreKm": { "type": "number" },
+        "batchGroupKey": { "type": "string", "maxLength": 120 },
+        "pasabayBatchStaged": { "type": "boolean" },
+        "batchRouteName": { "type": "string", "maxLength": 120 },
+        "totalAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["COD", "GCASH_CASH"] },
+        "status": { "type": "string", "enum": ["PLACED", "ACCEPTED_CALL_PENDING", "PREPARING", "READY_FOR_PICKUP", "PICKED_UP", "ON_THE_WAY", "DELIVERED", "CANCELLED"] },
+        "callVerificationStatus": { "type": "string", "enum": ["PENDING_CALL", "CONTACTED", "NOT_CONTACTED"] },
+        "storeLat": { "type": "number" },
+        "storeLng": { "type": "number" },
+        "customerLat": { "type": "number" },
+        "customerLng": { "type": "number" },
+        "riderLat": { "type": "number" },
+        "riderLng": { "type": "number" },
+        "riderProgress": { "type": "number" },
+        "trackingNote": { "type": "string", "maxLength": 400 },
+        "deliveryProofImage": { "type": "string", "maxLength": 500000 },
+        "offeredRiderId": { "type": "string", "maxLength": 128 },
+        "offerExpiresAt": { "type": "number" },
+        "dispatchQueue": { "type": "array", "description": "Ranked rider ID queue." },
+        "declinedRiderIds": { "type": "array", "description": "Declined/timed-out rider IDs." },
+        "customerFollowUpAt": { "type": "string", "format": "date-time" },
+        "customerFollowUpTarget": { "type": "string", "enum": ["MERCHANT", "RIDER"] },
+        "customerFollowUpNote": { "type": "string", "maxLength": 300 },
+        "merchantFollowUpAt": { "type": "string", "format": "date-time" },
+        "merchantFollowUpNote": { "type": "string", "maxLength": 300 },
+        "reviewed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "customerId", "customerName", "deliveryAddress", "deliveryNotes",
+        "storeId", "storeOwnerId", "storeName", "riderId", "riderName", "riderVehicle",
+        "itemsSummary", "items", "subtotal", "deliveryFee", "totalAmount", "paymentMethod",
+        "status", "storeLat", "storeLng", "customerLat", "customerLng", "riderLat", "riderLng",
+        "riderProgress", "trackingNote", "reviewed", "createdAt", "updatedAt"
+      ]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Post-delivery optional customer rating and comment for a store & rider.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeName": { "type": "string", "maxLength": 140 },
+        "riderId": { "type": "string", "maxLength": 128 },
+        "customerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "foodRating": { "type": "number" },
+        "riderRating": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 600 },
+        "merchantReply": { "type": "string", "maxLength": 600 },
+        "categories": { "type": "array", "description": "Bounded category tags (max 20)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "orderId", "storeId", "storeName", "riderId", "customerId",
+        "customerName", "foodRating", "riderRating", "comment", "merchantReply",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "ConductReport": {
+      "title": "ConductReport",
+      "description": "Post-delivery misconduct report reviewed by Town Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "maxLength": 120 },
+        "reporterRole": { "type": "string", "enum": ["CUSTOMER", "MERCHANT", "RIDER", "ADMIN"] },
+        "targetUserId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetName": { "type": "string", "maxLength": 120 },
+        "targetEmail": { "type": "string", "maxLength": 160 },
+        "targetPhone": { "type": "string", "maxLength": 20 },
+        "targetRole": { "type": "string", "enum": ["CUSTOMER", "MERCHANT", "RIDER", "ADMIN"] },
+        "orderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "maxLength": 200 },
+        "details": { "type": "string", "maxLength": 800 },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED_BANNED", "DISMISSED"] },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "reporterId", "reporterName", "reporterRole", "targetUserId",
+        "targetName", "targetEmail", "targetPhone", "targetRole", "orderId",
+        "reason", "details", "status", "adminNote", "createdAt", "updatedAt"
+      ]
+    },
+    "BanRecord": {
+      "title": "BanRecord",
+      "description": "Permanent ban entry keyed by normalized email or phone.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "banType": { "type": "string", "enum": ["EMAIL", "PHONE"] },
+        "normalizedValue": { "type": "string", "maxLength": 160 },
+        "originalValue": { "type": "string", "maxLength": 160 },
+        "targetUserId": { "type": "string", "maxLength": 128 },
+        "targetName": { "type": "string", "maxLength": 120 },
+        "targetRole": { "type": "string", "maxLength": 40 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "reportId": { "type": "string", "maxLength": 128 },
+        "bannedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "banType", "normalizedValue", "originalValue", "targetUserId",
+        "targetName", "targetRole", "reason", "reportId", "bannedBy", "createdAt"
+      ]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "User support ticket header.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "maxLength": 120 },
+        "userRole": { "type": "string", "enum": ["CUSTOMER", "MERCHANT", "RIDER", "ADMIN"] },
+        "category": { "type": "string", "maxLength": 80 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "status": { "type": "string", "enum": ["OPEN", "IN_PROGRESS", "RESOLVED"] },
+        "lastMessage": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "userName", "userRole", "category", "subject", "status", "lastMessage", "createdAt", "updatedAt"]
+    },
+    "SupportMessage": {
+      "title": "SupportMessage",
+      "description": "Individual chat message inside a support ticket subcollection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ticketOwnerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "senderRole": { "type": "string", "enum": ["CUSTOMER", "MERCHANT", "RIDER", "ADMIN"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ticketOwnerId", "senderId", "senderName", "senderRole", "text", "createdAt"]
+    },
+    "LiveStats": {
+      "title": "LiveStats",
+      "description": "Public non-PII real-time aggregate counters for open stores, active riders, admin presence, and total orders.",
+      "type": "object",
+      "properties": {
+        "openStoresCount": { "type": "number" },
+        "activeRidersCount": { "type": "number" },
+        "totalOrdersCount": { "type": "number" },
+        "adminOnline": { "type": "boolean" },
+        "adminLastSeenMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["openStoresCount", "activeRidersCount", "totalOrdersCount", "adminOnline", "adminLastSeenMs", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/config/app": { "schema": { "$ref": "#/entities/AppConfig" }, "description": "Global Pabili Po pricing & barangay pins." },
+    "/stats/{statsId}": { "schema": { "$ref": "#/entities/LiveStats" }, "description": "Public non-PII aggregate landing counters." },
+    "/banners/{bannerId}": { "schema": { "$ref": "#/entities/DashboardBanner" }, "description": "Custom display banner per screen/role." },
+    "/admins/{userId}": { "schema": { "$ref": "#/entities/AdminRecord" }, "description": "Trusted Town Admin privilege records." },
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User profiles & PII isolated to owner and Admin." },
+    "/referrals/{codeId}": { "schema": { "$ref": "#/entities/ReferralRecord" }, "description": "Referral code lookup." },
+    "/referralClaims/{claimantId}": { "schema": { "$ref": "#/entities/ReferralClaim" }, "description": "Referral claim ledger." },
+    "/voucherOffers/{offerId}": { "schema": { "$ref": "#/entities/VoucherOffer" }, "description": "Admin voucher catalog." },
+    "/userVouchers/{voucherId}": { "schema": { "$ref": "#/entities/UserVoucher" }, "description": "Customer single-use vouchers." },
+    "/stores/{storeId}": { "schema": { "$ref": "#/entities/Store" }, "description": "Approved merchant stores in Dingalan." },
+    "/products/{productId}": { "schema": { "$ref": "#/entities/Product" }, "description": "Merchant menu items." },
+    "/riders/{userId}": { "schema": { "$ref": "#/entities/RiderProfile" }, "description": "Approved rider operational profiles." },
+    "/orders/{orderId}": { "schema": { "$ref": "#/entities/Order" }, "description": "Food delivery orders." },
+    "/reviews/{reviewId}": { "schema": { "$ref": "#/entities/Review" }, "description": "Post-delivery store & rider reviews." },
+    "/reports/{reportId}": { "schema": { "$ref": "#/entities/ConductReport" }, "description": "Misconduct reports reviewed by Town Admin." },
+    "/bans/{banId}": { "schema": { "$ref": "#/entities/BanRecord" }, "description": "Permanent email/phone ban registry." },
+    "/tickets/{ticketId}": { "schema": { "$ref": "#/entities/SupportTicket" }, "description": "Support chat tickets." },
+    "/tickets/{ticketId}/messages/{messageId}": { "schema": { "$ref": "#/entities/SupportMessage" }, "description": "Support ticket chat messages subcollection." }
+  }
+}
