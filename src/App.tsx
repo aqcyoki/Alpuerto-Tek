@@ -201,6 +201,19 @@ function mapProductDoc(raw: Record<string, unknown>, id: string): Product {
       : [],
     available: Boolean(raw.available),
     popular: Boolean(raw.popular),
+    sortOrder:
+      typeof raw.sortOrder === 'number' && Number.isFinite(raw.sortOrder)
+        ? raw.sortOrder
+        : undefined,
+    isPackagePromo: Boolean(raw.isPackagePromo),
+    packageItems: Array.isArray(raw.packageItems)
+      ? raw.packageItems.map((s) => String(s)).filter(Boolean)
+      : [],
+    originalPrice:
+      typeof raw.originalPrice === 'number' &&
+      Number.isFinite(raw.originalPrice)
+        ? raw.originalPrice
+        : undefined,
     createdAt: tsToMs(raw.createdAt),
     updatedAt: tsToMs(raw.updatedAt),
   };
@@ -2881,15 +2894,49 @@ export function App() {
     price: number,
     popular: boolean,
     imageData: string,
-    sauceOptions: string[]
+    sauceOptions: string[],
+    packageMeta?: {
+      isPackagePromo?: boolean;
+      packageItems?: string[];
+      originalPrice?: number;
+    }
   ) => {
     if (!requireApprovedForAction() || !currentUser) return;
     if (isMerchantStoreSuspended(store.id)) return;
     const cleanCategory = category.trim();
     const prodId = uid('prod');
+    const storeProds = products.filter((p) => p.storeId === store.id);
+    const maxSortOrder = storeProds.reduce(
+      (max, p) =>
+        typeof p.sortOrder === 'number' && p.sortOrder > max
+          ? p.sortOrder
+          : max,
+      -1
+    );
+    const nextSortOrder = Math.min(10000, maxSortOrder + 1);
+    const existingBestSellerCount = storeProds.filter((p) => p.popular).length;
+    let finalPopular = popular;
+    if (popular && existingBestSellerCount >= 3) {
+      finalPopular = false;
+      showToast(
+        'Hanggang 3 Best Sellers lang (Top 1, 2, 3) ang pwede sa isang shop.'
+      );
+    }
+    const isPromo = Boolean(packageMeta?.isPackagePromo);
+    const cleanPkgItems = (packageMeta?.packageItems ?? [])
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 20);
+    const cleanOrigPrice =
+      typeof packageMeta?.originalPrice === 'number' &&
+      Number.isFinite(packageMeta.originalPrice) &&
+      packageMeta.originalPrice >= 0
+        ? Math.min(50000, packageMeta.originalPrice)
+        : 0;
+
     try {
       const batch = writeBatch(db);
-      batch.set(doc(db, 'products', prodId), {
+      const docPayload: Record<string, unknown> = {
         id: prodId,
         storeId: store.id,
         ownerId: currentUser.userId,
@@ -2901,10 +2948,15 @@ export function App() {
         imageData,
         sauceOptions: sauceOptions.slice(0, 15),
         available: true,
-        popular,
+        popular: finalPopular,
+        sortOrder: nextSortOrder,
+        isPackagePromo: isPromo,
+        packageItems: cleanPkgItems,
+        originalPrice: cleanOrigPrice,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
+      };
+      batch.set(doc(db, 'products', prodId), docPayload);
       const existingCats = store.menuCategories ?? [];
       if (
         cleanCategory &&
@@ -2918,7 +2970,11 @@ export function App() {
         });
       }
       await batch.commit();
-      showToast('Product added to menu!');
+      showToast(
+        isPromo
+          ? 'Package Promo added to your shop!'
+          : 'Product added to menu!'
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `products/${prodId}`);
     }
@@ -2933,25 +2989,94 @@ export function App() {
     available: boolean,
     popular: boolean,
     imageData: string,
-    sauceOptions: string[]
+    sauceOptions: string[],
+    packageMeta?: {
+      isPackagePromo?: boolean;
+      packageItems?: string[];
+      originalPrice?: number;
+    }
   ) => {
     if (!requireApprovedForAction()) return;
     if (isMerchantStoreSuspended()) return;
+    const targetProduct = products.find((p) => p.id === productId);
+    let finalPopular = popular;
+    if (popular && targetProduct && !targetProduct.popular) {
+      const otherBestSellerCount = products.filter(
+        (p) =>
+          p.storeId === targetProduct.storeId &&
+          p.id !== productId &&
+          p.popular
+      ).length;
+      if (otherBestSellerCount >= 3) {
+        finalPopular = false;
+        showToast(
+          'Hanggang 3 Best Sellers lang (Top 1, 2, 3) ang pwede sa isang shop.'
+        );
+      }
+    }
     try {
-      await updateDoc(doc(db, 'products', productId), {
+      const updatePayload: Record<string, unknown> = {
         name: name.trim(),
         description: description.trim(),
         category: category.trim(),
         price,
         available,
-        popular,
+        popular: finalPopular,
         imageData,
         sauceOptions: sauceOptions.slice(0, 15),
         updatedAt: serverTimestamp(),
-      });
-      showToast('Product updated');
+      };
+      if (packageMeta) {
+        updatePayload.isPackagePromo = Boolean(packageMeta.isPackagePromo);
+        updatePayload.packageItems = (packageMeta.packageItems ?? [])
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 20);
+        updatePayload.originalPrice =
+          typeof packageMeta.originalPrice === 'number' &&
+          Number.isFinite(packageMeta.originalPrice) &&
+          packageMeta.originalPrice >= 0
+            ? Math.min(50000, packageMeta.originalPrice)
+            : 0;
+      }
+      await updateDoc(doc(db, 'products', productId), updatePayload);
+      showToast(
+        packageMeta?.isPackagePromo
+          ? 'Package Promo updated!'
+          : 'Product updated'
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `products/${productId}`);
+    }
+  };
+
+  const handleSaveProductOrder = async (
+    storeId: string,
+    orderedProductIds: string[],
+    orderedCategories?: string[]
+  ): Promise<boolean> => {
+    if (!requireApprovedForAction()) return false;
+    if (isMerchantStoreSuspended(storeId)) return false;
+    try {
+      const batch = writeBatch(db);
+      orderedProductIds.forEach((pid, index) => {
+        batch.update(doc(db, 'products', pid), {
+          sortOrder: index,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      if (orderedCategories && orderedCategories.length > 0) {
+        batch.update(doc(db, 'stores', storeId), {
+          menuCategories: orderedCategories.slice(0, 30),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      showToast('Shop menu order saved!');
+      return true;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `stores/${storeId}`);
+      return false;
     }
   };
 
@@ -4111,6 +4236,7 @@ export function App() {
             onSetCategoryPromo={handleSetCategoryPromo}
             onCreateProduct={handleCreateProduct}
             onUpdateProduct={handleUpdateProduct}
+            onSaveProductOrder={handleSaveProductOrder}
             onDeleteProduct={handleDeleteProduct}
             onAcceptOrderForCall={handleAcceptOrderForCall}
             onConfirmOrderCallResult={handleConfirmOrderCallResult}

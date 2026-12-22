@@ -552,6 +552,7 @@ service cloud.firestore {
           data.keys().hasOnly([
             'id', 'storeId', 'ownerId', 'storeName', 'name', 'description',
             'category', 'price', 'imageData', 'sauceOptions', 'available', 'popular',
+            'sortOrder', 'isPackagePromo', 'packageItems', 'originalPrice',
             'createdAt', 'updatedAt'
           ]) &&
           isValidId(data.id) &&
@@ -564,6 +565,10 @@ service cloud.firestore {
           data.price is number && data.price >= 0 && data.price <= 50000 &&
           data.imageData is string && data.imageData.size() <= 500000 &&
           (!('sauceOptions' in data) || (data.sauceOptions is list && data.sauceOptions.size() <= 15 && (data.sauceOptions.size() == 0 || data.sauceOptions[0] is string))) &&
+          (!('sortOrder' in data) || (data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000)) &&
+          (!('isPackagePromo' in data) || data.isPackagePromo is bool) &&
+          (!('packageItems' in data) || (data.packageItems is list && data.packageItems.size() <= 20 && (data.packageItems.size() == 0 || data.packageItems[0] is string))) &&
+          (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 50000)) &&
           data.available is bool &&
           data.popular is bool &&
           data.createdAt is timestamp &&
@@ -605,7 +610,9 @@ service cloud.firestore {
             get(/databases/$(database)/documents/stores/$(existing().storeId)).data.approved == true &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'description', 'category', 'price',
-              'sauceOptions', 'available', 'popular', 'imageData', 'updatedAt'
+              'sauceOptions', 'available', 'popular', 'imageData',
+              'sortOrder', 'isPackagePromo', 'packageItems', 'originalPrice',
+              'updatedAt'
             ])
           )
         );

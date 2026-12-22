@@ -8,6 +8,7 @@ import {
   Headset,
   ImagePlus,
   Layers,
+  Package,
   Pencil,
   PhoneCall,
   Plus,
@@ -26,6 +27,10 @@ import {
   ReviewItemCard,
   StatusBadge,
 } from '../components/CommonComponents';
+import {
+  MerchantShopPreviewTab,
+  PackagePromoDialog,
+} from '../components/MerchantShopPreview';
 import { encodeImageFileToDataUrl } from '../data/pabiliStore';
 import { DingalanBarangay } from '../geo/dingalanGeo';
 import {
@@ -37,6 +42,7 @@ import {
   Product,
   Review,
   RiderProfile,
+  sortProductsForDisplay,
   Store,
   SupportTicket,
   UserProfile,
@@ -72,6 +78,7 @@ export function MerchantDashboard({
   onSetCategoryPromo,
   onCreateProduct,
   onUpdateProduct,
+  onSaveProductOrder,
   onDeleteProduct,
   onAcceptOrderForCall,
   onConfirmOrderCallResult,
@@ -113,7 +120,12 @@ export function MerchantDashboard({
     price: number,
     popular: boolean,
     imageData: string,
-    sauceOptions: string[]
+    sauceOptions: string[],
+    packageMeta?: {
+      isPackagePromo?: boolean;
+      packageItems?: string[];
+      originalPrice?: number;
+    }
   ) => void;
   onUpdateProduct: (
     productId: string,
@@ -124,8 +136,18 @@ export function MerchantDashboard({
     available: boolean,
     popular: boolean,
     imageData: string,
-    sauceOptions: string[]
+    sauceOptions: string[],
+    packageMeta?: {
+      isPackagePromo?: boolean;
+      packageItems?: string[];
+      originalPrice?: number;
+    }
   ) => void;
+  onSaveProductOrder: (
+    storeId: string,
+    orderedProductIds: string[],
+    orderedCategories?: string[]
+  ) => Promise<boolean>;
   onDeleteProduct: (productId: string) => void;
   onAcceptOrderForCall: (orderId: string) => void;
   onConfirmOrderCallResult: (orderId: string, contacted: boolean) => void;
@@ -144,8 +166,8 @@ export function MerchantDashboard({
   const isStoreDeactivatedByAdmin = Boolean(activeStore && !activeStore.approved);
   const canOperateStore = isAccountApproved && !isStoreDeactivatedByAdmin;
 
-  // 0 = Orders, 1 = Batch Order (Pasabay), 2 = Menu, 3 = Sales Report, 4 = Reviews, 5 = Support
-  const [selectedTab, setSelectedTab] = useState<0 | 1 | 2 | 3 | 4 | 5>(0);
+  // 0 = Orders, 1 = Batch Order (Pasabay), 2 = Menu, 3 = Shop Preview, 4 = Sales Report, 5 = Reviews, 6 = Support
+  const [selectedTab, setSelectedTab] = useState<0 | 1 | 2 | 3 | 4 | 5 | 6>(0);
   const [selectedCategoryTab, setSelectedCategoryTab] = useState<string>('All');
   const [reviewCategoryTab, setReviewCategoryTab] = useState<string>('All');
   const [newCategoryInput, setNewCategoryInput] = useState('');
@@ -157,6 +179,9 @@ export function MerchantDashboard({
 
   const [showAddProductDialog, setShowAddProductDialog] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [showPackagePromoDialog, setShowPackagePromoDialog] = useState(false);
+  const [editingPackagePromo, setEditingPackagePromo] =
+    useState<Product | null>(null);
   const [replyingReview, setReplyingReview] = useState<Review | null>(null);
   const [followUpOrder, setFollowUpOrder] = useState<Order | null>(null);
   const [decliningOrder, setDecliningOrder] = useState<Order | null>(null);
@@ -189,7 +214,13 @@ export function MerchantDashboard({
     updatedAt: 0,
   };
 
-  const storeProducts = products.filter((p) => p.storeId === displayStore.id);
+  const storeProducts = useMemo(
+    () =>
+      sortProductsForDisplay(
+        products.filter((p) => p.storeId === displayStore.id)
+      ),
+    [products, displayStore.id]
+  );
   const storeOrders = activeStore
     ? merchantOrders.filter(
         (o) => o.storeId === activeStore.id || o.storeOwnerId === currentUserId
@@ -388,6 +419,7 @@ export function MerchantDashboard({
           `Orders (${activeOrders.length})`,
           `Batch Order (${pasabayActiveOrders.length})`,
           'Menu',
+          'Shop Preview',
           'Sales Report',
           'Reviews',
           'Support',
@@ -395,7 +427,7 @@ export function MerchantDashboard({
           <button
             key={label}
             type="button"
-            onClick={() => setSelectedTab(idx as 0 | 1 | 2 | 3 | 4 | 5)}
+            onClick={() => setSelectedTab(idx as 0 | 1 | 2 | 3 | 4 | 5 | 6)}
             className={`shrink-0 py-3 px-3 text-[11px] sm:text-xs font-semibold border-b-2 transition-colors whitespace-nowrap text-center cursor-pointer ${
               selectedTab === idx
                 ? 'border-[#0284C7] text-[#0284C7]'
@@ -1384,16 +1416,24 @@ export function MerchantDashboard({
             </div>
 
             {canOperateStore && activeStore && (
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => setShowAddProductDialog(true)}
-                  className="flex-1 py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="flex-1 min-w-[140px] py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   {activeCatTab === 'All'
                     ? 'Add Menu Item'
                     : `Add Menu in ${activeCatTab}`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPackagePromoDialog(true)}
+                  className="flex-1 min-w-[155px] py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Package className="w-4 h-4" />
+                  Create Package Promo
                 </button>
                 {activeCatTab !== 'All' && (
                   <button
@@ -1430,12 +1470,36 @@ export function MerchantDashboard({
                     className="w-14 h-14"
                   />
                   <div className="min-w-0 flex-1">
-                    <h4 className="font-display text-sm font-bold text-[#0F2438] truncate">
-                      {prod.name}
-                    </h4>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h4 className="font-display text-sm font-bold text-[#0F2438] truncate">
+                        {prod.name}
+                      </h4>
+                      {prod.isPackagePromo && (
+                        <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 text-emerald-800">
+                          PACKAGE PROMO
+                        </span>
+                      )}
+                      {prod.popular && (
+                        <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-800">
+                          BEST SELLER
+                        </span>
+                      )}
+                    </div>
                     <p className="text-xs font-semibold text-[#0284C7]">
                       {prod.category} • {formatPeso(prod.price)}
+                      {(prod.originalPrice ?? 0) > prod.price && (
+                        <span className="ml-1.5 text-[11px] line-through text-[#4B6882] font-normal">
+                          {formatPeso(prod.originalPrice ?? 0)}
+                        </span>
+                      )}
                     </p>
+                    {prod.isPackagePromo &&
+                      prod.packageItems &&
+                      prod.packageItems.length > 0 && (
+                        <p className="text-[11px] text-[#4B6882] truncate">
+                          Combo: {prod.packageItems.join(' • ')}
+                        </p>
+                      )}
                     {prod.sauceOptions && prod.sauceOptions.length > 0 && (
                       <p className="text-[11px] text-[#4B6882] truncate">
                         Free sauces: {prod.sauceOptions.join(', ')}
@@ -1456,7 +1520,14 @@ export function MerchantDashboard({
                           !prod.available,
                           prod.popular,
                           prod.imageData,
-                          prod.sauceOptions ?? []
+                          prod.sauceOptions ?? [],
+                          prod.isPackagePromo
+                            ? {
+                                isPackagePromo: true,
+                                packageItems: prod.packageItems ?? [],
+                                originalPrice: prod.originalPrice ?? 0,
+                              }
+                            : undefined
                         )
                       }
                       className={`w-10 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer disabled:opacity-40 ${
@@ -1473,7 +1544,13 @@ export function MerchantDashboard({
                     <button
                       type="button"
                       disabled={!canOperateStore}
-                      onClick={() => setEditingProduct(prod)}
+                      onClick={() => {
+                        if (prod.isPackagePromo) {
+                          setEditingPackagePromo(prod);
+                        } else {
+                          setEditingProduct(prod);
+                        }
+                      }}
                       className="p-1.5 rounded-lg hover:bg-[#E6F3FD] text-[#0F2438] disabled:opacity-40 cursor-pointer"
                       aria-label="Edit product"
                     >
@@ -1495,8 +1572,26 @@ export function MerchantDashboard({
           </div>
         )}
 
-        {/* TAB 3: SALES REPORT */}
+        {/* TAB 3: SHOP PREVIEW (Customer POV & Edit Menu Order) */}
         {selectedTab === 3 && (
+          <MerchantShopPreviewTab
+            store={displayStore}
+            storeProducts={storeProducts}
+            canOperateStore={canOperateStore && Boolean(activeStore)}
+            onSaveProductOrder={onSaveProductOrder}
+            onOpenCreatePackagePromo={() => setShowPackagePromoDialog(true)}
+            onEditProduct={(prod) => {
+              if (prod.isPackagePromo) {
+                setEditingPackagePromo(prod);
+              } else {
+                setEditingProduct(prod);
+              }
+            }}
+          />
+        )}
+
+        {/* TAB 4: SALES REPORT */}
+        {selectedTab === 4 && (
           <MerchantSalesReportTab
             storeName={displayStore.name}
             allStoreOrders={storeOrders}
@@ -1505,8 +1600,8 @@ export function MerchantDashboard({
           />
         )}
 
-        {/* TAB 4: REVIEWS */}
-        {selectedTab === 4 &&
+        {/* TAB 5: REVIEWS */}
+        {selectedTab === 5 &&
           (() => {
             const getMerchantReviewCategories = (review: Review): string[] => {
               if (review.categories && review.categories.length > 0) {
@@ -1596,8 +1691,8 @@ export function MerchantDashboard({
             );
           })()}
 
-        {/* TAB 5: SUPPORT */}
-        {selectedTab === 5 && (
+        {/* TAB 6: SUPPORT */}
+        {selectedTab === 6 && (
           <SupportTicketsHub
             tickets={tickets}
             isAdminMode={false}
@@ -1685,6 +1780,7 @@ export function MerchantDashboard({
             activeCatTab === 'All' ? categoryList[0] ?? 'Mains' : activeCatTab
           }
           availableCategories={categoryList}
+          otherBestSellerCount={storeProducts.filter((p) => p.popular).length}
           onDismiss={() => setShowAddProductDialog(false)}
           onSave={(name, desc, cat, price, _, popular, imageData, sauces) => {
             onCreateProduct(
@@ -1708,6 +1804,11 @@ export function MerchantDashboard({
           initial={editingProduct}
           defaultCategory={editingProduct.category}
           availableCategories={categoryList}
+          otherBestSellerCount={
+            storeProducts.filter(
+              (p) => p.popular && p.id !== editingProduct.id
+            ).length
+          }
           onDismiss={() => setEditingProduct(null)}
           onSave={(
             name,
@@ -1731,6 +1832,90 @@ export function MerchantDashboard({
               sauces
             );
             setEditingProduct(null);
+          }}
+        />
+      )}
+
+      {showPackagePromoDialog && canOperateStore && activeStore && (
+        <PackagePromoDialog
+          store={activeStore}
+          initial={null}
+          menuItems={storeProducts}
+          availableCategories={categoryList}
+          otherBestSellerCount={storeProducts.filter((p) => p.popular).length}
+          onDismiss={() => setShowPackagePromoDialog(false)}
+          onSave={(
+            name,
+            desc,
+            cat,
+            promoPrice,
+            _,
+            popular,
+            imageData,
+            packageItems,
+            originalPrice
+          ) => {
+            onCreateProduct(
+              activeStore,
+              name,
+              desc,
+              cat,
+              promoPrice,
+              popular,
+              imageData,
+              [],
+              {
+                isPackagePromo: true,
+                packageItems,
+                originalPrice,
+              }
+            );
+            setSelectedCategoryTab(cat);
+            setShowPackagePromoDialog(false);
+          }}
+        />
+      )}
+
+      {editingPackagePromo && (
+        <PackagePromoDialog
+          store={displayStore}
+          initial={editingPackagePromo}
+          menuItems={storeProducts}
+          availableCategories={categoryList}
+          otherBestSellerCount={
+            storeProducts.filter(
+              (p) => p.popular && p.id !== editingPackagePromo.id
+            ).length
+          }
+          onDismiss={() => setEditingPackagePromo(null)}
+          onSave={(
+            name,
+            desc,
+            cat,
+            promoPrice,
+            avail,
+            popular,
+            imageData,
+            packageItems,
+            originalPrice
+          ) => {
+            onUpdateProduct(
+              editingPackagePromo.id,
+              name,
+              desc,
+              cat,
+              promoPrice,
+              avail,
+              popular,
+              imageData,
+              editingPackagePromo.sauceOptions ?? [],
+              {
+                isPackagePromo: true,
+                packageItems,
+                originalPrice,
+              }
+            );
+            setEditingPackagePromo(null);
           }}
         />
       )}
@@ -2146,12 +2331,14 @@ function ProductFormDialog({
   initial,
   defaultCategory,
   availableCategories,
+  otherBestSellerCount,
   onDismiss,
   onSave,
 }: {
   initial: Product | null;
   defaultCategory: string;
   availableCategories: string[];
+  otherBestSellerCount: number;
   onDismiss: () => void;
   onSave: (
     name: string,
@@ -2164,6 +2351,7 @@ function ProductFormDialog({
     sauceOptions: string[]
   ) => void;
 }) {
+  const bestSellerSlotsFull = otherBestSellerCount >= 3 && !initial?.popular;
   const [name, setName] = useState(initial?.name ?? '');
   const [desc, setDesc] = useState(initial?.description ?? '');
   const [category, setCategory] = useState(initial?.category ?? defaultCategory);
@@ -2387,14 +2575,29 @@ function ProductFormDialog({
           )}
         </div>
 
-        <label className="inline-flex items-center gap-2 text-sm text-[#0F2438] cursor-pointer">
-          <input
-            type="checkbox"
-            checked={popular}
-            onChange={(e) => setPopular(e.target.checked)}
-          />
-          Mark as Best Seller
-        </label>
+        <div className="space-y-1">
+          <label
+            className={`inline-flex items-center gap-2 text-sm ${
+              bestSellerSlotsFull
+                ? 'text-slate-400 cursor-not-allowed'
+                : 'text-[#0F2438] cursor-pointer'
+            }`}
+          >
+            <input
+              type="checkbox"
+              disabled={bestSellerSlotsFull}
+              checked={popular && !bestSellerSlotsFull}
+              onChange={(e) => setPopular(e.target.checked)}
+            />
+            Mark as Best Seller (
+            {Math.min(3, otherBestSellerCount + (popular ? 1 : 0))}/3)
+          </label>
+          {bestSellerSlotsFull && (
+            <p className="text-[11px] font-semibold text-amber-700">
+              May 3 Best Sellers ka na (Top 1, 2, 3). I-uncheck muna ang isa para ma-feature ito.
+            </p>
+          )}
+        </div>
 
         <div className="flex justify-end gap-2 pt-1">
           <button

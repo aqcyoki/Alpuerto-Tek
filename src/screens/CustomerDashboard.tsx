@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   BellRing,
   Check,
   ChevronRight,
   Clock,
   Copy,
+  Flame,
   Gift,
   Info,
   MapPin,
   Minus,
+  Package,
   PhoneCall,
   Plus,
   RotateCcw,
@@ -47,6 +50,7 @@ import {
   Product,
   Review,
   RiderProfile,
+  sortProductsForDisplay,
   Store,
   SupportTicket,
   UserProfile,
@@ -252,7 +256,18 @@ export function CustomerDashboard({
   });
 
   if (selectedStore) {
-    const storeProducts = products.filter((p) => p.storeId === selectedStore.id);
+    const storeProducts = sortProductsForDisplay(
+      products.filter((p) => p.storeId === selectedStore.id)
+    );
+    const topBestSellers = storeProducts
+      .filter((p) => p.available && p.popular)
+      .slice(0, 3);
+    const extraPackagePromos = storeProducts.filter(
+      (p) =>
+        p.available &&
+        p.isPackagePromo &&
+        !topBestSellers.some((b) => b.id === p.id)
+    );
     const storeMenuCategories = Array.from(
       new Set([
         ...(selectedStore.menuCategories ?? []),
@@ -333,7 +348,348 @@ export function CustomerDashboard({
         </div>
 
         {!activeCategory ? (
-          <div className="space-y-3">
+          <div className="space-y-4">
+            {/* Top 1, Top 2, Top 3 Best Sellers Spotlight ("Bida" section at top of Customer POV) */}
+            {topBestSellers.length > 0 && (() => {
+              const heroItem = topBestSellers[0];
+              const secondaryFeatured = topBestSellers.slice(1);
+              const heroQty = storeCart
+                .filter((c) => c.product.id === heroItem.id)
+                .reduce((s, c) => s + c.quantity, 0);
+              const heroOrigPrice = heroItem.originalPrice ?? 0;
+              const heroSavings =
+                heroOrigPrice > heroItem.price
+                  ? heroOrigPrice - heroItem.price
+                  : 0;
+
+              return (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-display text-lg font-bold text-[#0F2438] inline-flex items-center gap-1.5">
+                      <Flame className="w-5 h-5 text-amber-500" />
+                      Top {topBestSellers.length} Best Seller
+                      {topBestSellers.length === 1 ? '' : 's'}
+                    </h3>
+                    <span className="text-[11px] font-bold text-[#0284C7]">
+                      Top {topBestSellers.length} / 3
+                    </span>
+                  </div>
+
+                  {/* TOP 1 Hero Spotlight Card */}
+                  <div className="bg-gradient-to-br from-[#082F49] via-[#0C4A6E] to-[#0284C7] rounded-3xl overflow-hidden shadow-sm border border-[#7DD3FC]/40 text-white">
+                    <div className="grid grid-cols-1 sm:grid-cols-12">
+                      <div className="sm:col-span-5 relative h-44 sm:h-auto min-h-[168px] bg-[#0A2540]">
+                        <ProductThumbnail
+                          imageData={heroItem.imageData}
+                          alt={heroItem.name}
+                          className="w-full h-full object-cover rounded-none border-0"
+                        />
+                        <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400 text-amber-950 shadow-sm inline-flex items-center gap-1">
+                            <Flame className="w-3 h-3" />
+                            TOP 1 BEST SELLER
+                          </span>
+                          {heroItem.isPackagePromo && (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500 text-white shadow-sm inline-flex items-center gap-1">
+                              <Package className="w-3 h-3" />
+                              PACKAGE PROMO
+                            </span>
+                          )}
+                        </div>
+                        {heroSavings > 0 && (
+                          <span className="absolute bottom-2.5 left-2.5 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-white text-emerald-700 shadow-sm">
+                            Save {formatPeso(heroSavings)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="sm:col-span-7 p-4 flex flex-col justify-between gap-3">
+                        <div className="space-y-1.5">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-[#BAE6FD]">
+                            {heroItem.category || 'Featured'}
+                          </p>
+                          <h4 className="font-display text-xl font-extrabold leading-tight">
+                            {heroItem.name}
+                          </h4>
+                          {heroItem.isPackagePromo &&
+                            heroItem.packageItems &&
+                            heroItem.packageItems.length > 0 && (
+                              <div className="bg-white/10 rounded-xl p-2 text-[11px] text-[#E0F2FE] space-y-0.5">
+                                <p className="font-bold text-white">
+                                  Combo Includes:
+                                </p>
+                                <p className="leading-snug">
+                                  {heroItem.packageItems.join(' • ')}
+                                </p>
+                              </div>
+                            )}
+                          {heroItem.description && (
+                            <p className="text-xs text-[#E0F2FE] line-clamp-2">
+                              {heroItem.description}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <div className="flex items-baseline gap-2">
+                            <span className="font-display text-xl font-extrabold text-white">
+                              {formatPeso(heroItem.price)}
+                            </span>
+                            {heroOrigPrice > heroItem.price && (
+                              <span className="text-xs line-through text-[#BAE6FD]">
+                                {formatPeso(heroOrigPrice)}
+                              </span>
+                            )}
+                          </div>
+
+                          {!selectedStore.openStatus ? (
+                            <span className="px-3 py-1.5 rounded-xl bg-white/15 text-white text-xs font-bold">
+                              Closed
+                            </span>
+                          ) : !isAccountApproved ? (
+                            <span className="px-3 py-1.5 rounded-xl bg-white/15 text-white text-xs font-bold">
+                              Locked
+                            </span>
+                          ) : heroQty === 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => onAddToCart(heroItem)}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-[#E0F2FE] text-[#0284C7] text-xs font-extrabold shadow-xs cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              Order Now
+                            </button>
+                          ) : (
+                            <div className="flex items-center gap-1.5 bg-white rounded-xl p-1 text-[#0F2438]">
+                              <button
+                                type="button"
+                                onClick={() => onDecrementCart(heroItem.id)}
+                                className="w-7 h-7 rounded-lg bg-[#E6F3FD] hover:bg-[#D9EEFC] flex items-center justify-center cursor-pointer"
+                                aria-label="Decrease quantity"
+                              >
+                                <Minus className="w-3.5 h-3.5" />
+                              </button>
+                              <span className="text-xs font-extrabold w-5 text-center">
+                                {heroQty}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => onAddToCart(heroItem)}
+                                className="w-7 h-7 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white flex items-center justify-center cursor-pointer"
+                                aria-label="Increase quantity"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* TOP 2 & TOP 3 Best Sellers */}
+                  {secondaryFeatured.length > 0 && (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {secondaryFeatured.map((item, idx) => {
+                        const rank = idx + 2;
+                        const qty = storeCart
+                          .filter((c) => c.product.id === item.id)
+                          .reduce((s, c) => s + c.quantity, 0);
+                        const orig = item.originalPrice ?? 0;
+                        const save = orig > item.price ? orig - item.price : 0;
+                        return (
+                          <div
+                            key={item.id}
+                            className="bg-white rounded-2xl p-2.5 border border-[#BDDDF4] shadow-xs flex flex-col justify-between gap-2"
+                          >
+                            <div className="relative h-24 w-full rounded-xl overflow-hidden bg-[#E0F2FE]/50">
+                              <ProductThumbnail
+                                imageData={item.imageData}
+                                alt={item.name}
+                                className="w-full h-full object-cover rounded-none border-0"
+                              />
+                              <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-amber-400 text-amber-950 shadow-xs">
+                                TOP {rank}
+                              </span>
+                              {item.isPackagePromo && (
+                                <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-600 text-white shadow-xs">
+                                  PROMO
+                                </span>
+                              )}
+                              {save > 0 && (
+                                <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-white/95 text-emerald-700">
+                                  -{formatPeso(save)}
+                                </span>
+                              )}
+                            </div>
+                            <div className="space-y-1">
+                              <h5 className="font-display text-xs font-bold text-[#0F2438] truncate">
+                                {item.name}
+                              </h5>
+                              {item.isPackagePromo &&
+                                item.packageItems &&
+                                item.packageItems.length > 0 && (
+                                  <p className="text-[10px] text-[#4B6882] line-clamp-1">
+                                    {item.packageItems.join(', ')}
+                                  </p>
+                                )}
+                              <div className="flex items-center justify-between gap-1">
+                                <div className="flex items-baseline gap-1 min-w-0">
+                                  <span className="text-xs font-bold text-[#0284C7]">
+                                    {formatPeso(item.price)}
+                                  </span>
+                                  {orig > item.price && (
+                                    <span className="text-[10px] line-through text-[#4B6882]">
+                                      {formatPeso(orig)}
+                                    </span>
+                                  )}
+                                </div>
+                                {!selectedStore.openStatus || !isAccountApproved ? (
+                                  <span className="text-[10px] font-bold text-[#4B6882]">
+                                    {!selectedStore.openStatus ? 'Closed' : 'Locked'}
+                                  </span>
+                                ) : qty === 0 ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onAddToCart(item)}
+                                    className="inline-flex items-center gap-0.5 px-2 py-1 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-[10px] font-bold cursor-pointer"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                    Add
+                                  </button>
+                                ) : (
+                                  <div className="flex items-center gap-0.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => onDecrementCart(item.id)}
+                                      className="w-5.5 h-5.5 rounded-md bg-[#E6F3FD] flex items-center justify-center cursor-pointer"
+                                      aria-label="Decrease quantity"
+                                    >
+                                      <Minus className="w-2.5 h-2.5" />
+                                    </button>
+                                    <span className="text-[11px] font-bold w-3.5 text-center">
+                                      {qty}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => onAddToCart(item)}
+                                      className="w-5.5 h-5.5 rounded-md bg-[#E6F3FD] flex items-center justify-center cursor-pointer"
+                                      aria-label="Increase quantity"
+                                    >
+                                      <Plus className="w-2.5 h-2.5" />
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Extra Package Promos (not inside Top 1–3) */}
+            {extraPackagePromos.length > 0 && (
+              <div className="space-y-2">
+                <h3 className="font-display text-base font-bold text-[#0F2438] inline-flex items-center gap-1.5">
+                  <Package className="w-4.5 h-4.5 text-emerald-600" />
+                  Package Promos ({extraPackagePromos.length})
+                </h3>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {extraPackagePromos.map((item) => {
+                    const qty = storeCart
+                      .filter((c) => c.product.id === item.id)
+                      .reduce((s, c) => s + c.quantity, 0);
+                    const orig = item.originalPrice ?? 0;
+                    const save = orig > item.price ? orig - item.price : 0;
+                    return (
+                      <div
+                        key={item.id}
+                        className="bg-white rounded-2xl p-2.5 border border-emerald-200 shadow-xs flex flex-col justify-between gap-2"
+                      >
+                        <div className="relative h-24 w-full rounded-xl overflow-hidden bg-emerald-50">
+                          <ProductThumbnail
+                            imageData={item.imageData}
+                            alt={item.name}
+                            className="w-full h-full object-cover rounded-none border-0"
+                          />
+                          <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-600 text-white">
+                            PROMO
+                          </span>
+                          {save > 0 && (
+                            <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-white/95 text-emerald-700">
+                              -{formatPeso(save)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="space-y-1">
+                          <h5 className="font-display text-xs font-bold text-[#0F2438] truncate">
+                            {item.name}
+                          </h5>
+                          {item.packageItems && item.packageItems.length > 0 && (
+                            <p className="text-[10px] text-[#4B6882] line-clamp-1">
+                              {item.packageItems.join(', ')}
+                            </p>
+                          )}
+                          <div className="flex items-center justify-between gap-1">
+                            <div className="flex items-baseline gap-1 min-w-0">
+                              <span className="text-xs font-bold text-emerald-700">
+                                {formatPeso(item.price)}
+                              </span>
+                              {orig > item.price && (
+                                <span className="text-[10px] line-through text-[#4B6882]">
+                                  {formatPeso(orig)}
+                                </span>
+                              )}
+                            </div>
+                            {!selectedStore.openStatus || !isAccountApproved ? (
+                              <span className="text-[10px] font-bold text-[#4B6882]">
+                                {!selectedStore.openStatus ? 'Closed' : 'Locked'}
+                              </span>
+                            ) : qty === 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => onAddToCart(item)}
+                                className="inline-flex items-center gap-0.5 px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" />
+                                Add
+                              </button>
+                            ) : (
+                              <div className="flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onDecrementCart(item.id)}
+                                  className="w-5.5 h-5.5 rounded-md bg-emerald-50 flex items-center justify-center cursor-pointer"
+                                  aria-label="Decrease quantity"
+                                >
+                                  <Minus className="w-2.5 h-2.5" />
+                                </button>
+                                <span className="text-[11px] font-bold w-3.5 text-center">
+                                  {qty}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => onAddToCart(item)}
+                                  className="w-5.5 h-5.5 rounded-md bg-emerald-50 flex items-center justify-center cursor-pointer"
+                                  aria-label="Increase quantity"
+                                >
+                                  <Plus className="w-2.5 h-2.5" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-3">
             <div>
               <h3 className="font-display text-lg font-bold text-[#0F2438]">
                 Menu Categories
@@ -424,6 +780,7 @@ export function CustomerDashboard({
                 })}
               </div>
             )}
+            </div>
           </div>
         ) : (
           <div className="space-y-5">
@@ -482,11 +839,18 @@ export function CustomerDashboard({
                             alt={product.name}
                             className="w-full h-full object-cover rounded-none border-0"
                           />
-                          {product.popular && (
-                            <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-[#DBEAFE]/95 text-[#1E3A8A] shadow-xs">
-                              Best Seller
-                            </span>
-                          )}
+                          <div className="absolute top-1.5 left-1.5 flex flex-col gap-1 items-start">
+                            {product.isPackagePromo && (
+                              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-600 text-white shadow-xs">
+                                Package Promo
+                              </span>
+                            )}
+                            {product.popular && (
+                              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-400 text-amber-950 shadow-xs">
+                                Best Seller
+                              </span>
+                            )}
+                          </div>
                           {sauces.length > 0 && (
                             <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-white/95 text-[#0284C7] shadow-xs">
                               Free sauce
@@ -494,14 +858,28 @@ export function CustomerDashboard({
                           )}
                         </div>
 
-                        <div className="space-y-1 shrink-0">
+                        <div className="space-y-0.5 shrink-0">
                           <h4 className="font-display text-xs sm:text-sm font-bold text-[#0F2438] truncate">
                             {product.name}
                           </h4>
+                          {product.isPackagePromo &&
+                            product.packageItems &&
+                            product.packageItems.length > 0 && (
+                              <p className="text-[10px] text-[#4B6882] truncate">
+                                {product.packageItems.join(' • ')}
+                              </p>
+                            )}
                           <div className="flex items-center justify-between gap-1.5">
-                            <p className="text-xs sm:text-sm font-bold text-[#0284C7]">
-                              {formatPeso(product.price)}
-                            </p>
+                            <div className="flex items-baseline gap-1 min-w-0">
+                              <p className="text-xs sm:text-sm font-bold text-[#0284C7]">
+                                {formatPeso(product.price)}
+                              </p>
+                              {(product.originalPrice ?? 0) > product.price && (
+                                <span className="text-[10px] line-through text-[#4B6882]">
+                                  {formatPeso(product.originalPrice ?? 0)}
+                                </span>
+                              )}
+                            </div>
                             {!product.available || !selectedStore.openStatus ? (
                               <span className="text-[10px] font-bold text-red-600">
                                 {!selectedStore.openStatus ? 'Closed' : 'Sold Out'}
@@ -1928,6 +2306,9 @@ function CheckoutDialog({
   const [notes, setNotes] = useState('');
   const [payment] = useState<'COD' | 'GCASH_CASH'>('COD');
   const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>('PADALA');
+  const [deliveryWarningMethod, setDeliveryWarningMethod] = useState<
+    'PASABAY' | 'PASUYO' | null
+  >(null);
   const [selectedVoucherId, setSelectedVoucherId] = useState<string>('');
   const [showMethodGuide, setShowMethodGuide] = useState(false);
 
@@ -2103,7 +2484,13 @@ function CheckoutDialog({
                 <button
                   key={method}
                   type="button"
-                  onClick={() => setDeliveryMethod(method)}
+                  onClick={() => {
+                    if (method === 'PASABAY' || method === 'PASUYO') {
+                      setDeliveryWarningMethod(method);
+                    } else {
+                      setDeliveryMethod('PADALA');
+                    }
+                  }}
                   className={`rounded-2xl p-2.5 text-left border transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#E0F2FE] border-[#0284C7] text-[#082F49]'
@@ -2287,6 +2674,91 @@ function CheckoutDialog({
           </button>
         </div>
       </div>
+
+      {/* Warning / Reminder Popup for Pasabay (mabagal) and Pasuyo (mahal) */}
+      {deliveryWarningMethod && (() => {
+        const isPasabayWarn = deliveryWarningMethod === 'PASABAY';
+        const previewQuote = DingalanGeo.calculateDeliveryQuote({
+          method: deliveryWarningMethod,
+          storeLat: store.storeLat,
+          storeLng: store.storeLng,
+          customerLat: custLat,
+          customerLng: custLng,
+          riderBaseLat: nearestRider?.lat ?? DingalanGeo.CENTER_LAT,
+          riderBaseLng: nearestRider?.lng ?? DingalanGeo.CENTER_LNG,
+          storeBasePadalaFee: store.deliveryFee,
+          pricing: pricingConfig,
+          promoType: activePromo,
+          hasFreeDeliveryVoucher: Boolean(appliedVoucher),
+        });
+        return (
+          <div className="fixed inset-0 z-[60] bg-black/55 flex items-center justify-center p-4">
+            <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl border border-[#BDDDF4] space-y-3.5">
+              <div className="flex items-start gap-3">
+                <div
+                  className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
+                    isPasabayWarn
+                      ? 'bg-amber-100 text-amber-700'
+                      : 'bg-rose-100 text-rose-700'
+                  }`}
+                >
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h4 className="font-display text-base font-bold text-[#0F2438]">
+                    {isPasabayWarn
+                      ? 'Paalala: Mas Mabagal ang Pasabay'
+                      : 'Paalala: Mas Mahal ang Pasuyo'}
+                  </h4>
+                  <p className="text-xs text-[#4B6882] leading-relaxed">
+                    {isPasabayWarn ? (
+                      <>
+                        Mas mura ang delivery fee ng <strong>Pasabay</strong> (
+                        <strong>{formatPeso(previewQuote.customerDeliveryFee)}</strong>
+                        ), pero <strong>mas mabagal</strong> ito dahil isinasabay
+                        sa ibang orders sa iisang ruta at hihintayin munang
+                        tanggapin ng rider bago ihanda ng merchant.
+                      </>
+                    ) : (
+                      <>
+                        Exclusive at direct para sa iyo ang{' '}
+                        <strong>Pasuyo</strong>, pero <strong>mas mahal</strong>{' '}
+                        ang fee nito (
+                        <strong>{formatPeso(previewQuote.customerDeliveryFee)}</strong>
+                        ) dahil kasama sa singil ang distansya ng{' '}
+                        <strong>Rider Base → Store → Customer</strong>.
+                      </>
+                    )}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-col gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeliveryMethod(deliveryWarningMethod);
+                    setDeliveryWarningMethod(null);
+                  }}
+                  className="w-full py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold cursor-pointer"
+                >
+                  Okay, Ituloy ang {isPasabayWarn ? 'Pasabay' : 'Pasuyo'} (
+                  {formatPeso(previewQuote.customerDeliveryFee)})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeliveryMethod('PADALA');
+                    setDeliveryWarningMethod(null);
+                  }}
+                  className="w-full py-2 rounded-xl border border-[#BDDDF4] bg-[#F3F9FF] hover:bg-[#E0F2FE] text-[#0F2438] text-xs font-semibold cursor-pointer"
+                >
+                  Piliin na lang ang Padala (Standard)
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

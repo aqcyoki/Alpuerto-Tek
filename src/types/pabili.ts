@@ -273,8 +273,27 @@ export interface Product {
   sauceOptions?: string[];
   available: boolean;
   popular: boolean;
+  sortOrder?: number;
+  isPackagePromo?: boolean;
+  packageItems?: string[];
+  originalPrice?: number;
   createdAt: number;
   updatedAt: number;
+}
+
+export function sortProductsForDisplay(items: Product[]): Product[] {
+  return [...items].sort((a, b) => {
+    const orderA =
+      typeof a.sortOrder === 'number' && Number.isFinite(a.sortOrder)
+        ? a.sortOrder
+        : Number.MAX_SAFE_INTEGER;
+    const orderB =
+      typeof b.sortOrder === 'number' && Number.isFinite(b.sortOrder)
+        ? b.sortOrder
+        : Number.MAX_SAFE_INTEGER;
+    if (orderA !== orderB) return orderA - orderB;
+    return (a.createdAt || 0) - (b.createdAt || 0);
+  });
 }
 
 export interface RiderProfile {
