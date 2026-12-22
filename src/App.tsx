@@ -22,6 +22,7 @@ import {
 } from 'firebase/firestore';
 import { Bell, Loader2, LogOut, MapPin } from 'lucide-react';
 import { DingalanMapPinPicker } from './components/DingalanMapComponents';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import {
   BOOTSTRAP_ADMIN_EMAIL,
   buildApprovedMerchantStore,
@@ -68,6 +69,7 @@ import {
   DEFAULT_STORE_CATEGORIES,
   DeliveryMethod,
   DeliveryPricingConfig,
+  formatSauceSelections,
   LiveAppStats,
   Order,
   ORDER_STATUS_META,
@@ -554,6 +556,7 @@ export function App() {
   >(new Map());
   const notifPrimedForUidRef = useRef<string | null>(null);
   const lastUnassignedDispatchRef = useRef<Map<string, number>>(new Map());
+  const prevOnlineRiderCountRef = useRef<number>(0);
   const riderHealCheckedRef = useRef<string | null>(null);
   const referralBackfillCheckedRef = useRef<string | null>(null);
 
@@ -1422,6 +1425,7 @@ export function App() {
             await batch.commit();
           } catch (err) {
             console.warn('Dispatch clear failed:', err);
+            showToast('Could not clear expired rider offer. Check connection.');
           }
         }
         return false;
@@ -1451,13 +1455,17 @@ export function App() {
         return true;
       } catch (err) {
         console.warn('Dispatch update failed:', err);
+        const msg = err instanceof Error ? err.message : String(err);
+        showToast(
+          `Could not offer order to rider (${msg.includes('permission') ? 'permission denied' : 'network error'}).`
+        );
         return false;
       }
     },
-    [stores, riders, reviews, orders]
+    [stores, riders, reviews, orders, showToast]
   );
 
-  // Auto-rotate expired rider offers & retry unassigned orders while Merchant dashboard is open
+  // Auto-rotate expired/offline rider offers & retry unassigned orders while Merchant dashboard is open
   useEffect(() => {
     if (
       !currentUid ||
@@ -1466,9 +1474,19 @@ export function App() {
     ) {
       return;
     }
-    const timer = window.setInterval(() => {
+
+    const onlineCount = riders.filter((r) => r.online).length;
+    if (onlineCount > prevOnlineRiderCountRef.current) {
+      lastUnassignedDispatchRef.current.clear();
+    }
+    prevOnlineRiderCountRef.current = onlineCount;
+
+    const runDispatchScan = () => {
       const nowMs = Date.now();
       const handledBatchKeys = new Set<string>();
+      const onlineRiderIds = new Set(
+        riders.filter((r) => r.online).map((r) => r.userId)
+      );
 
       const isDispatchableOrder = (o: Order) =>
         !o.riderId &&
@@ -1479,15 +1497,17 @@ export function App() {
             (o.status === OrderStatus.PLACED ||
               o.status === OrderStatus.ACCEPTED_CALL_PENDING)));
 
-      const expired = orders.filter(
-        (o) =>
-          o.storeOwnerId === currentUid &&
-          isDispatchableOrder(o) &&
-          o.offeredRiderId &&
-          o.offerExpiresAt &&
-          o.offerExpiresAt <= nowMs
-      );
-      for (const ord of expired) {
+      const needsRotation = orders.filter((o) => {
+        if (o.storeOwnerId !== currentUid || !isDispatchableOrder(o)) {
+          return false;
+        }
+        if (!o.offeredRiderId) return false;
+        const expired = Boolean(o.offerExpiresAt && o.offerExpiresAt <= nowMs);
+        const offeredWentOffline =
+          onlineRiderIds.size > 0 && !onlineRiderIds.has(o.offeredRiderId);
+        return expired || offeredWentOffline;
+      });
+      for (const ord of needsRotation) {
         const dedupeKey =
           ord.deliveryMethod === 'PASABAY' && ord.batchGroupKey
             ? `batch:${ord.batchGroupKey}`
@@ -1497,7 +1517,7 @@ export function App() {
         void offerOrderToNextRider(ord, [ord.offeredRiderId!], true);
       }
 
-      if (riders.some((r) => r.online)) {
+      if (onlineRiderIds.size > 0) {
         const unassigned = orders.filter(
           (o) =>
             o.storeOwnerId === currentUid &&
@@ -1511,14 +1531,17 @@ export function App() {
               : ord.id;
           if (handledBatchKeys.has(dedupeKey)) continue;
           const lastTry = lastUnassignedDispatchRef.current.get(dedupeKey) ?? 0;
-          if (nowMs - lastTry >= 8000) {
+          if (nowMs - lastTry >= 3000) {
             handledBatchKeys.add(dedupeKey);
             lastUnassignedDispatchRef.current.set(dedupeKey, nowMs);
             void offerOrderToNextRider(ord, [], true);
           }
         }
       }
-    }, 4000);
+    };
+
+    runDispatchScan();
+    const timer = window.setInterval(runDispatchScan, 4000);
     return () => window.clearInterval(timer);
   }, [
     currentUid,
@@ -2013,9 +2036,8 @@ export function App() {
   };
 
   // --- Cart, Vouchers & Orders (Customer) ---
-  const handleAddToCart = (product: Product, selectedSauce?: string) => {
+  const handleAddToCart = (product: Product) => {
     if (!requireApprovedForAction()) return;
-    const sauceKey = (selectedSauce || '').trim();
     setCart((prev) => {
       const currentStoreId = prev[0]?.product.storeId;
       let list = prev;
@@ -2023,32 +2045,103 @@ export function App() {
         showToast(`Switched cart to ${product.storeName}`);
         list = [];
       }
-      const idx = list.findIndex(
-        (c) =>
-          c.product.id === product.id && (c.selectedSauce || '') === sauceKey
-      );
+      const idx = list.findIndex((c) => c.product.id === product.id);
       if (idx >= 0) {
         return list.map((c, i) =>
           i === idx ? { ...c, quantity: Math.min(20, c.quantity + 1) } : c
         );
       }
-      return [...list, { product, quantity: 1, selectedSauce: sauceKey }];
+      return [
+        ...list,
+        { product, quantity: 1, selectedSauce: '', sauceSelections: {} },
+      ];
     });
   };
 
-  const handleDecrementCart = (productId: string, selectedSauce?: string) => {
+  const handleDecrementCart = (productId: string) => {
     if (!requireApprovedForAction()) return;
-    const hasSauceArg = selectedSauce !== undefined;
-    const sauceKey = (selectedSauce || '').trim();
     setCart((prev) =>
       prev
         .map((c) => {
-          const matches = hasSauceArg
-            ? c.product.id === productId && (c.selectedSauce || '') === sauceKey
-            : c.product.id === productId;
-          return matches ? { ...c, quantity: c.quantity - 1 } : c;
+          if (c.product.id !== productId) return c;
+          const nextQty = c.quantity - 1;
+          if (nextQty <= 0) {
+            return { ...c, quantity: 0 };
+          }
+          const rawSelections = c.sauceSelections ?? {};
+          let totalSelected = Object.values(rawSelections).reduce(
+            (sum, n) => sum + (n > 0 ? n : 0),
+            0
+          );
+          if (totalSelected <= nextQty) {
+            return { ...c, quantity: nextQty };
+          }
+          const trimmed: Record<string, number> = {};
+          const entries = Object.entries(rawSelections);
+          for (const [sauceName, count] of entries) {
+            if (count > 0) trimmed[sauceName] = count;
+          }
+          for (let i = entries.length - 1; i >= 0 && totalSelected > nextQty; i--) {
+            const key = entries[i][0];
+            const cur = trimmed[key] ?? 0;
+            if (cur <= 0) continue;
+            const take = Math.min(cur, totalSelected - nextQty);
+            const left = cur - take;
+            if (left > 0) {
+              trimmed[key] = left;
+            } else {
+              delete trimmed[key];
+            }
+            totalSelected -= take;
+          }
+          return {
+            ...c,
+            quantity: nextQty,
+            sauceSelections: trimmed,
+            selectedSauce: formatSauceSelections(trimmed),
+          };
         })
         .filter((c) => c.quantity > 0)
+    );
+  };
+
+  const handleUpdateCartSauce = (
+    productId: string,
+    sauce: string,
+    delta: 1 | -1
+  ) => {
+    if (!requireApprovedForAction()) return;
+    const cleanSauce = sauce.trim();
+    if (!cleanSauce) return;
+    setCart((prev) =>
+      prev.map((c) => {
+        if (c.product.id !== productId) return c;
+        const nextSelections: Record<string, number> = {
+          ...(c.sauceSelections ?? {}),
+        };
+        const currentTotal = Object.values(nextSelections).reduce(
+          (sum, n) => sum + (n > 0 ? n : 0),
+          0
+        );
+        const currentCount = nextSelections[cleanSauce] ?? 0;
+        if (delta > 0) {
+          if (currentTotal >= c.quantity) return c;
+          nextSelections[cleanSauce] = currentCount + 1;
+        } else {
+          if (currentCount <= 0) return c;
+          const nextCount = currentCount - 1;
+          if (nextCount > 0) {
+            nextSelections[cleanSauce] = nextCount;
+          } else {
+            delete nextSelections[cleanSauce];
+          }
+        }
+        return {
+          ...c,
+          sauceSelections: nextSelections,
+          selectedSauce: formatSauceSelections(nextSelections),
+        };
+      })
     );
   };
 
@@ -2212,9 +2305,8 @@ export function App() {
         continue;
       }
       const qty = Math.max(1, Math.min(20, item.qty));
-      const sauce = item.selectedSauce || '';
       const existingIdx = rebuiltCart.findIndex(
-        (c) => c.product.id === product.id && (c.selectedSauce || '') === sauce
+        (c) => c.product.id === product.id
       );
       if (existingIdx >= 0) {
         rebuiltCart[existingIdx] = {
@@ -2222,7 +2314,12 @@ export function App() {
           quantity: Math.min(20, rebuiltCart[existingIdx].quantity + qty),
         };
       } else {
-        rebuiltCart.push({ product, quantity: qty, selectedSauce: sauce });
+        rebuiltCart.push({
+          product,
+          quantity: qty,
+          selectedSauce: '',
+          sauceSelections: {},
+        });
       }
     }
     if (rebuiltCart.length === 0) {
@@ -2305,16 +2402,20 @@ export function App() {
             'Customer confirmed by phone. Kitchen started preparing your order.',
           updatedAt: serverTimestamp(),
         });
-        showToast(
-          targetOrder.riderId
-            ? 'Customer confirmed! Kitchen started preparing for your assigned rider.'
-            : 'Customer confirmed! Kitchen started preparing & searching rider.'
-        );
-        if (!targetOrder.riderId) {
-          await offerOrderToNextRider({
+        if (targetOrder.riderId) {
+          showToast(
+            'Customer confirmed! Kitchen started preparing for your assigned rider.'
+          );
+        } else {
+          const offered = await offerOrderToNextRider({
             ...targetOrder,
             status: OrderStatus.PREPARING,
           });
+          showToast(
+            offered
+              ? "Customer confirmed! Offer sent to rider's Jobs tab."
+              : 'Customer confirmed! Waiting for an available online rider.'
+          );
         }
       } else {
         await updateDoc(doc(db, 'orders', orderId), {
@@ -2375,7 +2476,6 @@ export function App() {
         trackingNote: note.trim(),
         updatedAt: serverTimestamp(),
       });
-      showToast(`Order marked ${ORDER_STATUS_META[status].label}`);
       if (
         status === OrderStatus.READY_FOR_PICKUP &&
         targetOrder &&
@@ -2384,7 +2484,18 @@ export function App() {
           (targetOrder.offerExpiresAt &&
             targetOrder.offerExpiresAt <= Date.now()))
       ) {
-        await offerOrderToNextRider({ ...targetOrder, status }, [], true);
+        const offered = await offerOrderToNextRider(
+          { ...targetOrder, status },
+          [],
+          true
+        );
+        showToast(
+          offered
+            ? "Order ready! Offer sent to rider's Jobs tab."
+            : 'Order ready! Waiting for an available online rider.'
+        );
+      } else {
+        showToast(`Order marked ${ORDER_STATUS_META[status].label}`);
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, orderPath);
@@ -2990,14 +3101,17 @@ export function App() {
     }
   };
 
-  const handleClaimJob = async (order: Order, rider: RiderProfile) => {
-    if (!requireApprovedForAction() || !currentUser) return;
+  const handleClaimJob = async (
+    order: Order,
+    rider: RiderProfile
+  ): Promise<boolean> => {
+    if (!requireApprovedForAction() || !currentUser) return false;
     const riderReady = await ensureRiderDocExists();
     if (!riderReady.ok) {
       showToast(
         `Rider profile not ready: ${riderReady.reason || 'permission denied'}`
       );
-      return;
+      return false;
     }
 
     const isPasabayBatch =
@@ -3042,13 +3156,15 @@ export function App() {
           ? `Pasabay Batch (${targets.length} orders) accepted! Head to ${order.storeName}.`
           : `Offer accepted! Head to ${order.storeName}.`
       );
+      return true;
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
       if (code === 'permission-denied') {
         showToast('This delivery offer has already expired or been reassigned.');
-        return;
+        return false;
       }
       handleFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+      return false;
     }
   };
 
@@ -3127,6 +3243,20 @@ export function App() {
     }
     if (order.riderId !== currentUser.userId) {
       showToast('This order is not currently assigned to your rider account.');
+      return;
+    }
+    if (
+      order.deliveryMethod === 'PASABAY' &&
+      (order.status === OrderStatus.PLACED ||
+        order.status === OrderStatus.ACCEPTED_CALL_PENDING ||
+        order.status === OrderStatus.PREPARING) &&
+      (newStatus === OrderStatus.PICKED_UP ||
+        newStatus === OrderStatus.ON_THE_WAY ||
+        newStatus === OrderStatus.DELIVERED)
+    ) {
+      showToast(
+        `Hintayin munang i-mark ni ${order.storeName} bilang Ready for Pickup ang Pasabay batch order.`
+      );
       return;
     }
     const proofToSave = deliveryProofImage || order.deliveryProofImage || '';
@@ -3795,7 +3925,12 @@ export function App() {
   if (!authReady || profileLoading) {
     return (
       <div className="min-h-screen bg-[#F3F9FF] flex flex-col items-center justify-center p-5 gap-3">
-        <Loader2 className="w-8 h-8 text-[#0284C7] animate-spin" />
+        <img
+          src="/assets/aistudio/Podkova_3ce4c640.png"
+          alt="Pabili Po logo"
+          className="w-20 h-20 rounded-full bg-white p-1 object-contain shadow-sm border border-[#BDDDF4]"
+        />
+        <Loader2 className="w-7 h-7 text-[#0284C7] animate-spin" />
         <p className="text-sm font-semibold text-[#4B6882]">
           Connecting to Pabili Po...
         </p>
@@ -3859,13 +3994,21 @@ export function App() {
       {/* Top App Bar */}
       <header className="sticky top-0 z-30 bg-white border-b border-[#BDDDF4] px-4 py-2.5 shadow-2xs">
         <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="font-display text-lg sm:text-xl font-bold text-[#0284C7] leading-tight truncate">
-              Pabili Po • Dingalan
-            </h1>
-            <p className="text-[11px] text-[#4B6882] truncate">{subtitle}</p>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/assets/aistudio/Podkova_3ce4c640.png"
+              alt="Pabili Po logo"
+              className="w-9 h-9 rounded-full bg-white p-0.5 object-contain border border-[#BDDDF4] shrink-0"
+            />
+            <div className="min-w-0">
+              <h1 className="font-display text-lg sm:text-xl font-bold text-[#0284C7] leading-tight truncate">
+                Pabili Po • Dingalan
+              </h1>
+              <p className="text-[11px] text-[#4B6882] truncate">{subtitle}</p>
+            </div>
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            <PWAInstallButton />
             {notifPerm === 'default' && !isAdmin && (
               <button
                 type="button"
@@ -4033,6 +4176,7 @@ export function App() {
             cart={cart}
             onAddToCart={handleAddToCart}
             onDecrementCart={handleDecrementCart}
+            onUpdateCartSauce={handleUpdateCartSauce}
             onClearCart={() => setCart([])}
             onPlaceOrder={handlePlaceOrder}
             onReorderOrder={handleReorderCancelledOrder}

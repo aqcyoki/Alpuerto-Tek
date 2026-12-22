@@ -75,7 +75,7 @@ export function RiderDashboard({
     baseLng: number
   ) => void;
   onToggleOnline: (online: boolean) => void;
-  onClaimJob: (order: Order, riderProfile: RiderProfile) => void;
+  onClaimJob: (order: Order, riderProfile: RiderProfile) => Promise<boolean>;
   onDeclineJobOffer: (order: Order) => void;
   onUpdateTracking: (
     order: Order,
@@ -98,7 +98,9 @@ export function RiderDashboard({
   onOpenTicket: (ticket: SupportTicket) => void;
 }) {
   const isAccountApproved = approvalStatus === ApprovalStatus.APPROVED;
-  const [selectedTab, setSelectedTab] = useState<0 | 1 | 2 | 3>(0);
+  // Default to Jobs tab (1) so incoming orders are seen immediately in Jobs
+  const [selectedTab, setSelectedTab] = useState<0 | 1 | 2 | 3>(1);
+  const [hasInitializedTab, setHasInitializedTab] = useState(false);
   const [showVehicleDialog, setShowVehicleDialog] = useState(false);
   const [selectedActiveId, setSelectedActiveId] = useState<string | null>(null);
   const [reportTarget, setReportTarget] = useState<{
@@ -132,7 +134,12 @@ export function RiderDashboard({
   };
 
   const activeTrips = assignedOrders.filter(
-    (o) => o.status !== OrderStatus.DELIVERED && o.status !== OrderStatus.CANCELLED
+    (o) =>
+      Boolean(o.riderId) &&
+      Boolean(displayRider.userId) &&
+      o.riderId === displayRider.userId &&
+      o.status !== OrderStatus.DELIVERED &&
+      o.status !== OrderStatus.CANCELLED
   );
   const activeTrip =
     activeTrips.find((o) => o.id === selectedActiveId) ?? activeTrips[0] ?? null;
@@ -141,10 +148,25 @@ export function RiderDashboard({
     (o) => o.status === OrderStatus.DELIVERED
   );
 
-  // Live offers currently assigned to this rider (do not hide on client clock skew)
+  // Live offers currently assigned to this rider (strictly unaccepted jobs)
   const liveOfferedJobs = offeredJobs.filter(
-    (o) => o.offeredRiderId === displayRider.userId
+    (o) =>
+      !o.riderId &&
+      Boolean(displayRider.userId) &&
+      o.offeredRiderId === displayRider.userId
   );
+
+  // Switch once to Active Trip on initial load if rider already has an accepted delivery
+  useEffect(() => {
+    if (hasInitializedTab) return;
+    if (activeTrips.length > 0 && liveOfferedJobs.length === 0) {
+      setSelectedTab(0);
+      setHasInitializedTab(true);
+    } else if (liveOfferedJobs.length > 0) {
+      setSelectedTab(1);
+      setHasInitializedTab(true);
+    }
+  }, [hasInitializedTab, activeTrips.length, liveOfferedJobs.length]);
 
   const baseLat =
     displayRider.baseLat && displayRider.baseLat !== 0
@@ -248,6 +270,28 @@ export function RiderDashboard({
         </div>
       </div>
 
+      {/* New Job Offer Alert when viewing another tab */}
+      {selectedTab !== 1 && liveOfferedJobs.length > 0 && (
+        <div className="px-4 pt-3">
+          <div className="bg-[#0284C7] text-white rounded-2xl p-3 flex items-center justify-between gap-2 shadow-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <BellRing className="w-4.5 h-4.5 shrink-0" />
+              <p className="text-xs font-bold truncate">
+                {liveOfferedJobs.length} new delivery offer
+                {liveOfferedJobs.length === 1 ? '' : 's'} in Jobs tab!
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedTab(1)}
+              className="px-3 py-1.5 rounded-xl bg-white text-[#0284C7] text-xs font-bold shrink-0 cursor-pointer"
+            >
+              Open Jobs
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Tabs */}
       <div className="mt-3 bg-white border-b border-[#BDDDF4] grid grid-cols-4">
         {[
@@ -336,9 +380,13 @@ export function RiderDashboard({
             isAccountApproved={isAccountApproved}
             onClaimJob={(order) => {
               if (riderProfile && isAccountApproved) {
-                onClaimJob(order, riderProfile);
-                setSelectedActiveId(order.id);
-                setSelectedTab(0);
+                void onClaimJob(order, riderProfile).then((claimed) => {
+                  if (claimed) {
+                    setSelectedActiveId(order.id);
+                    setHasInitializedTab(true);
+                    setSelectedTab(0);
+                  }
+                });
               }
             }}
             onDeclineJobOffer={onDeclineJobOffer}
@@ -471,8 +519,14 @@ function ActiveTripTab({
 
   const merchantSubsidy = activeTrip.merchantDeliverySubsidy ?? 0;
   const totalRiderDeliveryFee = activeTrip.deliveryFee + merchantSubsidy;
+  const isPasabayAwaitingMerchantReady =
+    activeTrip.deliveryMethod === 'PASABAY' &&
+    (activeTrip.status === OrderStatus.PLACED ||
+      activeTrip.status === OrderStatus.ACCEPTED_CALL_PENDING ||
+      activeTrip.status === OrderStatus.PREPARING);
 
   const handleBroadcastGps = () => {
+    if (isPasabayAwaitingMerchantReady) return;
     const interpolatedLat =
       activeTrip.storeLat +
       (activeTrip.customerLat - activeTrip.storeLat) * sliderProgress;
@@ -547,21 +601,20 @@ function ActiveTripTab({
           <p className="text-[#4B6882]">Order: {activeTrip.itemsSummary}</p>
         </div>
 
-        {activeTrip.deliveryMethod === 'PASABAY' &&
-          (activeTrip.status === OrderStatus.PLACED ||
-            activeTrip.status === OrderStatus.ACCEPTED_CALL_PENDING ||
-            activeTrip.status === OrderStatus.PREPARING) && (
-            <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-2.5 text-xs text-indigo-950">
-              <p className="font-bold flex items-center gap-1.5">
-                <Layers className="w-4 h-4 text-indigo-600 shrink-0" />
-                Pasabay Batch Accepted
-                {activeTrip.batchRouteName ? ` (${activeTrip.batchRouteName})` : ''}
-              </p>
-              <p className="text-[11px] text-indigo-800 mt-0.5">
-                Inihahanda na ni {activeTrip.storeName} ang batch order para madaanan at ma-pick up mo.
-              </p>
-            </div>
-          )}
+        {isPasabayAwaitingMerchantReady && (
+          <div className="bg-amber-50 border border-amber-300 rounded-xl p-2.5 text-xs text-amber-950">
+            <p className="font-bold flex items-center gap-1.5">
+              <Layers className="w-4 h-4 text-amber-600 shrink-0" />
+              Pasabay Batch Accepted
+              {activeTrip.batchRouteName ? ` (${activeTrip.batchRouteName})` : ''}
+            </p>
+            <p className="text-[11px] text-amber-900 mt-0.5">
+              {activeTrip.status === OrderStatus.PREPARING
+                ? `Inihahanda na ni ${activeTrip.storeName} ang batch order. Naka-lock muna ang Picked Up at Complete & Mark Delivered hanggang i-mark ng merchant bilang Ready for Pickup.`
+                : `Hinihintay pa si ${activeTrip.storeName} na simulan at i-mark as Ready for Pickup ang batch order bago ma-pick up at ma-complete.`}
+            </p>
+          </div>
+        )}
 
         {/* Merchant Category Promo Share Notice */}
         {merchantSubsidy > 0 && (
@@ -637,9 +690,9 @@ function ActiveTripTab({
 
         <button
           type="button"
-          disabled={!isAccountApproved}
+          disabled={!isAccountApproved || isPasabayAwaitingMerchantReady}
           onClick={handleBroadcastGps}
-          className="w-full py-2.5 rounded-xl bg-[#0EA5E9] hover:bg-[#0284C7] text-white text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-40 cursor-pointer"
+          className="w-full py-2.5 rounded-xl bg-[#0EA5E9] hover:bg-[#0284C7] text-white text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
         >
           <Crosshair className="w-4 h-4" />
           Broadcast Live GPS &amp; Progress
@@ -648,7 +701,7 @@ function ActiveTripTab({
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            disabled={!isAccountApproved}
+            disabled={!isAccountApproved || isPasabayAwaitingMerchantReady}
             onClick={() => {
               const lat =
                 activeTrip.storeLat +
@@ -666,13 +719,13 @@ function ActiveTripTab({
                 `Picked up food from ${activeTrip.storeName}`
               );
             }}
-            className="py-2 rounded-xl border border-[#BDDDF4] text-xs font-bold text-[#0F2438] hover:bg-[#E6F3FD] disabled:opacity-40 cursor-pointer"
+            className="py-2 rounded-xl border border-[#BDDDF4] text-xs font-bold text-[#0F2438] hover:bg-[#E6F3FD] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
             Picked Up
           </button>
           <button
             type="button"
-            disabled={!isAccountApproved}
+            disabled={!isAccountApproved || isPasabayAwaitingMerchantReady}
             onClick={() => {
               const lat =
                 activeTrip.storeLat +
@@ -690,7 +743,7 @@ function ActiveTripTab({
                 `On the way to ${activeTrip.deliveryAddress}`
               );
             }}
-            className="py-2 rounded-xl border border-[#BDDDF4] text-xs font-bold text-[#0F2438] hover:bg-[#E6F3FD] disabled:opacity-40 cursor-pointer"
+            className="py-2 rounded-xl border border-[#BDDDF4] text-xs font-bold text-[#0F2438] hover:bg-[#E6F3FD] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
             On The Way
           </button>
@@ -707,7 +760,15 @@ function ActiveTripTab({
                 Picturan muna ang na-deliver na order bago i-complete.
               </p>
             </div>
-            <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold cursor-pointer shrink-0">
+            <label
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold shrink-0 ${
+                !isAccountApproved ||
+                isProcessingProof ||
+                isPasabayAwaitingMerchantReady
+                  ? 'opacity-40 cursor-not-allowed pointer-events-none'
+                  : 'cursor-pointer'
+              }`}
+            >
               <Camera className="w-3.5 h-3.5" />
               {isProcessingProof
                 ? 'Loading...'
@@ -718,7 +779,11 @@ function ActiveTripTab({
                 type="file"
                 accept="image/*"
                 capture="environment"
-                disabled={!isAccountApproved || isProcessingProof}
+                disabled={
+                  !isAccountApproved ||
+                  isProcessingProof ||
+                  isPasabayAwaitingMerchantReady
+                }
                 onChange={handleProofCapture}
                 className="hidden"
               />
@@ -746,7 +811,12 @@ function ActiveTripTab({
 
         <button
           type="button"
-          disabled={!isAccountApproved || !proofImageData || isProcessingProof}
+          disabled={
+            !isAccountApproved ||
+            !proofImageData ||
+            isProcessingProof ||
+            isPasabayAwaitingMerchantReady
+          }
           onClick={() =>
             onUpdateTracking(
               activeTrip,
@@ -758,9 +828,11 @@ function ActiveTripTab({
               proofImageData
             )
           }
-          className="w-full py-3 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-sm font-bold disabled:opacity-40 cursor-pointer"
+          className="w-full py-3 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-sm font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
         >
-          Complete &amp; Mark Delivered (+{formatPeso(totalRiderDeliveryFee)})
+          {isPasabayAwaitingMerchantReady
+            ? 'Waiting for Merchant — Ready for Pickup'
+            : `Complete & Mark Delivered (+${formatPeso(totalRiderDeliveryFee)})`}
         </button>
 
         <div className="grid grid-cols-2 gap-2">
@@ -808,11 +880,13 @@ function OfferedJobsTab({
     return (
       <div className="bg-white rounded-2xl p-6 text-center text-sm text-[#4B6882] border border-[#BDDDF4]/70 space-y-1">
         <p className="font-semibold text-[#0F2438]">
-          {isAccountApproved
-            ? rider.online
-              ? 'No delivery offers assigned to you right now.'
-              : 'Go ONLINE to receive sequential delivery offers.'
-            : 'Receiving delivery offers unlocks once Admin approves your Rider registration.'}
+          {!isAccountApproved
+            ? 'Receiving delivery offers unlocks once Admin approves your Rider registration.'
+            : !rider.online
+            ? 'Go ONLINE to receive sequential delivery offers.'
+            : activeTrips.length > 0
+            ? 'Finish your active trip first to receive new solo delivery offers.'
+            : 'No delivery offers assigned to you right now.'}
         </p>
         <p className="text-xs text-[#4B6882]">
           Fair Dispatch: Orders are offered one rider at a time based on proximity to pickup &amp; rating — no grabbing (agawan).

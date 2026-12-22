@@ -82,8 +82,8 @@ export async function sendDeviceNotification(params: {
 
   const options: NotificationOptions = {
     body,
-    icon: '/assets/images/pabili_icon_art.jpg',
-    badge: '/assets/images/pabili_icon_art.jpg',
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
     tag: tag || `pabili_${Date.now()}`,
   };
 

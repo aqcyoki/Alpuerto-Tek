@@ -56,8 +56,8 @@ export function AuthScreen({
   const availableStoreCategories =
     storeCategories.length > 0 ? storeCategories : DEFAULT_STORE_CATEGORIES;
 
-  // 0 = Register, 1 = Log In
-  const [authMode, setAuthMode] = useState<0 | 1>(0);
+  // 0 = Register, 1 = Log In (default)
+  const [authMode, setAuthMode] = useState<0 | 1>(1);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -262,13 +262,20 @@ export function AuthScreen({
             className="w-full h-full object-cover"
           />
           <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#0A2540]/35 to-[#0A2540]/90" />
-          <div className="absolute bottom-0 left-0 right-0 p-4 sm:p-5">
-            <h1 className="font-hero text-[clamp(2.15rem,6vw,3rem)] font-extrabold tracking-[-0.02em] leading-none text-white drop-shadow-xs whitespace-nowrap">
-              Pabili <span className="text-[#7DD3FC]">po!</span>
-            </h1>
-            <p className="text-xs text-[#E0F2FE] mt-1.5 leading-snug">
-              Suporta sa tindahan, sideline sa rider, sarap sa bawat bahay.
-            </p>
+          <div className="absolute bottom-0 left-0 right-0 p-4 sm:p-5 flex items-center gap-3.5">
+            <img
+              src="/assets/aistudio/Podkova_3ce4c640.png"
+              alt="Pabili Po logo"
+              className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-white p-0.5 object-contain shadow-md shrink-0"
+            />
+            <div className="min-w-0">
+              <h1 className="font-hero text-[clamp(2rem,5.5vw,2.85rem)] font-extrabold tracking-[-0.02em] leading-none text-white drop-shadow-xs whitespace-nowrap">
+                Pabili <span className="text-[#7DD3FC]">po!</span>
+              </h1>
+              <p className="text-xs text-[#E0F2FE] mt-1.5 leading-snug">
+                Suporta sa tindahan, sideline sa rider, sarap sa bawat bahay.
+              </p>
+            </div>
           </div>
         </div>
 
@@ -342,8 +349,32 @@ export function AuthScreen({
           </div>
 
           {errorMessage && (
-            <div className="bg-red-50 border border-red-200 text-red-800 rounded-xl p-3 text-xs font-medium">
-              {errorMessage}
+            <div className="bg-red-50 border border-red-200 text-red-800 rounded-xl p-3 text-xs font-medium space-y-2">
+              <p>{errorMessage}</p>
+              {errorMessage.includes('Authorized Domains') &&
+                typeof window !== 'undefined' && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(
+                          window.location.hostname
+                        );
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-red-300 text-red-800 font-bold hover:bg-red-100 cursor-pointer"
+                    >
+                      Copy Domain
+                    </button>
+                    <a
+                      href="https://console.firebase.google.com/project/silent-adapter-7n50x/authentication/settings"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 py-1 rounded-lg bg-red-700 text-white font-bold hover:bg-red-800"
+                    >
+                      Open Firebase Auth Settings
+                    </a>
+                  </div>
+                )}
             </div>
           )}
 

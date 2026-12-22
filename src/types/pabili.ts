@@ -403,6 +403,18 @@ export interface CartEntry {
   product: Product;
   quantity: number;
   selectedSauce?: string;
+  sauceSelections?: Record<string, number>;
+}
+
+export function formatSauceSelections(
+  selections?: Record<string, number>
+): string {
+  if (!selections) return '';
+  return Object.entries(selections)
+    .filter(([, count]) => count > 0)
+    .map(([sauce, count]) => (count > 1 ? `${count}x ${sauce}` : sauce))
+    .join(', ')
+    .slice(0, 80);
 }
 
 export interface PendingRegistrationDraft {

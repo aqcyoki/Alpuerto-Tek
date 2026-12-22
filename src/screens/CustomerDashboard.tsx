@@ -41,6 +41,7 @@ import {
   DeliveryMethod,
   DeliveryPricingConfig,
   formatPeso,
+  formatSauceSelections,
   Order,
   OrderStatus,
   Product,
@@ -75,6 +76,7 @@ export function CustomerDashboard({
   cart,
   onAddToCart,
   onDecrementCart,
+  onUpdateCartSauce,
   onClearCart,
   onPlaceOrder,
   onReorderOrder,
@@ -103,8 +105,9 @@ export function CustomerDashboard({
   userVouchers: UserVoucher[];
   tickets: SupportTicket[];
   cart: CartEntry[];
-  onAddToCart: (product: Product, selectedSauce?: string) => void;
-  onDecrementCart: (productId: string, selectedSauce?: string) => void;
+  onAddToCart: (product: Product) => void;
+  onDecrementCart: (productId: string) => void;
+  onUpdateCartSauce: (productId: string, sauce: string, delta: 1 | -1) => void;
   onClearCart: () => void;
   onPlaceOrder: (params: {
     store: Store;
@@ -150,9 +153,6 @@ export function CustomerDashboard({
   const [selectedTab, setSelectedTab] = useState<0 | 1 | 2 | 3 | 4 | 5>(0);
   const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
   const [selectedStoreMenuCat, setSelectedStoreMenuCat] = useState<string | null>(
-    null
-  );
-  const [saucePickerProduct, setSaucePickerProduct] = useState<Product | null>(
     null
   );
   const [showCheckoutDialog, setShowCheckoutDialog] = useState(false);
@@ -513,13 +513,7 @@ export function CustomerDashboard({
                             ) : qty === 0 ? (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  if (sauces.length > 0) {
-                                    setSaucePickerProduct(product);
-                                  } else {
-                                    onAddToCart(product);
-                                  }
-                                }}
+                                onClick={() => onAddToCart(product)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-[11px] font-bold cursor-pointer"
                               >
                                 <Plus className="w-3 h-3" />
@@ -529,13 +523,7 @@ export function CustomerDashboard({
                               <div className="flex items-center gap-1">
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    onDecrementCart(
-                                      product.id,
-                                      matchingEntries[matchingEntries.length - 1]
-                                        ?.selectedSauce
-                                    )
-                                  }
+                                  onClick={() => onDecrementCart(product.id)}
                                   className="w-6.5 h-6.5 rounded-lg bg-[#E6F3FD] hover:bg-[#D9EEFC] text-[#0F2438] flex items-center justify-center cursor-pointer"
                                   aria-label="Decrease quantity"
                                 >
@@ -546,13 +534,7 @@ export function CustomerDashboard({
                                 </span>
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    if (sauces.length > 0) {
-                                      setSaucePickerProduct(product);
-                                    } else {
-                                      onAddToCart(product);
-                                    }
-                                  }}
+                                  onClick={() => onAddToCart(product)}
                                   className="w-6.5 h-6.5 rounded-lg bg-[#E6F3FD] hover:bg-[#D9EEFC] text-[#0F2438] flex items-center justify-center cursor-pointer"
                                   aria-label="Increase quantity"
                                 >
@@ -567,6 +549,22 @@ export function CustomerDashboard({
                   })}
                 </div>
               )}
+
+              {/* Optional Choose a Sauce panel below menu items (only for added items with sauce options) */}
+              {(() => {
+                const sauceCartEntries = storeCart.filter(
+                  (entry) =>
+                    visibleProducts.some((p) => p.id === entry.product.id) &&
+                    (entry.product.sauceOptions?.filter(Boolean).length ?? 0) > 0
+                );
+                if (sauceCartEntries.length === 0) return null;
+                return (
+                  <SauceSelectionPanel
+                    entries={sauceCartEntries}
+                    onUpdateCartSauce={onUpdateCartSauce}
+                  />
+                );
+              })()}
             </div>
 
             {/* Reviews directly below the category menu */}
@@ -612,17 +610,6 @@ export function CustomerDashboard({
           </div>
         )}
 
-        {saucePickerProduct && (
-          <SaucePickerDialog
-            product={saucePickerProduct}
-            onDismiss={() => setSaucePickerProduct(null)}
-            onConfirm={(sauce) => {
-              onAddToCart(saucePickerProduct, sauce);
-              setSaucePickerProduct(null);
-            }}
-          />
-        )}
-
         {showCheckoutDialog && checkoutStore && cart.length > 0 && (
           <CheckoutDialog
             store={checkoutStore}
@@ -636,6 +623,7 @@ export function CustomerDashboard({
               userProfile?.barangay ||
               'Brgy. Poblacion, Dingalan'
             }
+            onUpdateCartSauce={onUpdateCartSauce}
             onDismiss={() => setShowCheckoutDialog(false)}
             onClearCart={() => {
               onClearCart();
@@ -1655,6 +1643,7 @@ export function CustomerDashboard({
             userProfile?.barangay ||
             'Brgy. Poblacion, Dingalan'
           }
+          onUpdateCartSauce={onUpdateCartSauce}
           onDismiss={() => setShowCheckoutDialog(false)}
           onClearCart={() => {
             onClearCart();
@@ -1731,76 +1720,116 @@ export function CustomerDashboard({
   );
 }
 
-function SaucePickerDialog({
-  product,
-  onDismiss,
-  onConfirm,
+function SauceSelectionPanel({
+  entries,
+  onUpdateCartSauce,
+  compact = false,
 }: {
-  product: Product;
-  onDismiss: () => void;
-  onConfirm: (sauce?: string) => void;
+  entries: CartEntry[];
+  onUpdateCartSauce: (productId: string, sauce: string, delta: 1 | -1) => void;
+  compact?: boolean;
 }) {
-  const options = product.sauceOptions?.filter(Boolean) ?? [];
-  const [selectedSauce, setSelectedSauce] = useState<string>(options[0] || '');
+  const sauceEntries = entries.filter(
+    (entry) => (entry.product.sauceOptions?.filter(Boolean).length ?? 0) > 0
+  );
+  if (sauceEntries.length === 0) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-xl space-y-3">
+    <div
+      className={`bg-white rounded-2xl border border-[#BDDDF4] shadow-xs space-y-3 ${
+        compact ? 'p-3' : 'p-3.5'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
         <div>
-          <h3 className="font-display text-lg font-bold text-[#0F2438]">
-            Choose Sauce • {product.name}
-          </h3>
-          <p className="text-xs text-[#4B6882]">
-            Free sauce selection (walang dagdag bayad).
+          <h4 className="font-display text-sm font-bold text-[#0F2438]">
+            Choose a Sauce <span className="text-[#4B6882] font-normal">(Optional)</span>
+          </h4>
+          <p className="text-[11px] text-[#4B6882]">
+            Free sauce — max quantity ay katumbas ng order quantity mo. Okay lang kahit hindi pumili.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {options.map((sauce) => (
-            <button
-              key={sauce}
-              type="button"
-              onClick={() => setSelectedSauce(sauce)}
-              className={`px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                selectedSauce === sauce
-                  ? 'bg-[#0284C7] text-white border-[#0284C7]'
-                  : 'bg-[#F3F9FF] text-[#0F2438] border-[#BDDDF4]'
-              }`}
+      </div>
+
+      <div className="space-y-2.5">
+        {sauceEntries.map((entry) => {
+          const options = entry.product.sauceOptions?.filter(Boolean) ?? [];
+          const selections = entry.sauceSelections ?? {};
+          const totalSelected = Object.values(selections).reduce(
+            (sum, n) => sum + (n > 0 ? n : 0),
+            0
+          );
+          const maxAllowed = entry.quantity;
+          const remaining = Math.max(0, maxAllowed - totalSelected);
+
+          return (
+            <div
+              key={entry.product.id}
+              className="rounded-xl bg-[#F3F9FF] border border-[#BDDDF4]/70 p-2.5 space-y-2"
             >
-              {sauce} (Free)
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => setSelectedSauce('No Sauce')}
-            className={`px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-              selectedSauce === 'No Sauce'
-                ? 'bg-[#0284C7] text-white border-[#0284C7]'
-                : 'bg-[#F3F9FF] text-[#4B6882] border-[#BDDDF4]'
-            }`}
-          >
-            No Sauce
-          </button>
-        </div>
-        <div className="flex justify-end gap-2 pt-1">
-          <button
-            type="button"
-            onClick={onDismiss}
-            className="px-4 py-2 rounded-xl text-sm font-semibold text-[#4B6882] hover:bg-[#E6F3FD] cursor-pointer"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              onConfirm(
-                selectedSauce === 'No Sauce' ? undefined : selectedSauce
-              )
-            }
-            className="px-4 py-2 rounded-xl text-sm font-bold bg-[#0284C7] text-white cursor-pointer"
-          >
-            Add to Basket
-          </button>
-        </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#0F2438] truncate">
+                  {entry.quantity}x {entry.product.name}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                    totalSelected === maxAllowed
+                      ? 'bg-[#0284C7] text-white'
+                      : 'bg-white text-[#0284C7] border border-[#BDDDF4]'
+                  }`}
+                >
+                  {totalSelected} / {maxAllowed} selected
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {options.map((sauce) => {
+                  const count = selections[sauce] ?? 0;
+                  const canAdd = remaining > 0;
+                  return (
+                    <div
+                      key={sauce}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                        count > 0
+                          ? 'bg-[#E0F2FE] border-[#0284C7] text-[#082F49]'
+                          : 'bg-white border-[#BDDDF4] text-[#0F2438]'
+                      }`}
+                    >
+                      <span>{sauce}</span>
+                      <div className="inline-flex items-center gap-1 ml-0.5">
+                        <button
+                          type="button"
+                          disabled={count <= 0}
+                          onClick={() =>
+                            onUpdateCartSauce(entry.product.id, sauce, -1)
+                          }
+                          className="w-5 h-5 rounded-md bg-white border border-[#BDDDF4] text-[#0F2438] flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                          aria-label={`Remove ${sauce}`}
+                        >
+                          <Minus className="w-2.5 h-2.5" />
+                        </button>
+                        <span className="w-3.5 text-center font-bold tabular-nums">
+                          {count}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={!canAdd}
+                          onClick={() =>
+                            onUpdateCartSauce(entry.product.id, sauce, 1)
+                          }
+                          className="w-5 h-5 rounded-md bg-[#0284C7] text-white flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                          aria-label={`Add ${sauce}`}
+                        >
+                          <Plus className="w-2.5 h-2.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -1867,6 +1896,7 @@ function CheckoutDialog({
   pricingConfig,
   unusedVouchers,
   defaultAddress,
+  onUpdateCartSauce,
   onDismiss,
   onClearCart,
   onConfirm,
@@ -1878,6 +1908,7 @@ function CheckoutDialog({
   pricingConfig: DeliveryPricingConfig;
   unusedVouchers: UserVoucher[];
   defaultAddress: string;
+  onUpdateCartSauce: (productId: string, sauce: string, delta: 1 | -1) => void;
   onDismiss: () => void;
   onClearCart: () => void;
   onConfirm: (payload: {
@@ -2003,21 +2034,34 @@ function CheckoutDialog({
 
         {/* Basket summary with selected sauces */}
         <div className="bg-[#F3F9FF] rounded-2xl p-3 border border-[#BDDDF4]/70 space-y-1">
-          {cart.map((entry, idx) => (
-            <div
-              key={`${entry.product.id}_${idx}`}
-              className="flex items-center justify-between text-xs text-[#0F2438]"
-            >
-              <span>
-                {entry.quantity}x {entry.product.name}
-                {entry.selectedSauce ? ` (${entry.selectedSauce})` : ''}
-              </span>
-              <span className="font-bold">
-                {formatPeso(entry.product.price * entry.quantity)}
-              </span>
-            </div>
-          ))}
+          {cart.map((entry, idx) => {
+            const sauceText =
+              formatSauceSelections(entry.sauceSelections) ||
+              entry.selectedSauce ||
+              '';
+            return (
+              <div
+                key={`${entry.product.id}_${idx}`}
+                className="flex items-center justify-between text-xs text-[#0F2438]"
+              >
+                <span>
+                  {entry.quantity}x {entry.product.name}
+                  {sauceText ? ` (${sauceText})` : ''}
+                </span>
+                <span className="font-bold">
+                  {formatPeso(entry.product.price * entry.quantity)}
+                </span>
+              </div>
+            );
+          })}
         </div>
+
+        {/* Optional sauce selection inside checkout for items with sauce options */}
+        <SauceSelectionPanel
+          entries={cart}
+          onUpdateCartSauce={onUpdateCartSauce}
+          compact={true}
+        />
 
         <div>
           <label className="block text-xs font-semibold text-[#4B6882] mb-1">

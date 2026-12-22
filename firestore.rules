@@ -946,6 +946,10 @@ service cloud.firestore {
             incoming().riderId == existing().riderId &&
             incoming().status in ['PICKED_UP', 'ON_THE_WAY', 'DELIVERED'] &&
             (
+              existing().deliveryMethod != 'PASABAY' ||
+              !(existing().status in ['PLACED', 'ACCEPTED_CALL_PENDING', 'PREPARING'])
+            ) &&
+            (
               incoming().status != 'DELIVERED' ||
               ('deliveryProofImage' in incoming() && incoming().deliveryProofImage is string && incoming().deliveryProofImage.size() > 10)
             ) &&
