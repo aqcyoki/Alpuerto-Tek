@@ -249,8 +249,8 @@ export function MerchantShopPreviewTab({
           </h3>
           <p className="text-[11px] text-[#4B6882]">
             {isEditingOrder
-              ? 'I-drag lang ang mga card (handle icon) para ilipat ang pwesto, tapos pindutin ang Save Order.'
-              : 'Ganito ang nakikita ni customer. Pindutin ang Edit Order para i-drag ang pwesto ng Best Sellers, Categories, at Menu.'}
+              ? 'Drag cards to reorder, then Save Order.'
+              : 'Tap Edit Order to drag & rearrange.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -341,7 +341,7 @@ export function MerchantShopPreviewTab({
                 Wala ka pang napiling Best Seller (Top 1, 2, o 3).
               </p>
               <p className="text-[11px] text-[#4B6882]">
-                I-check ang &ldquo;Mark as Best Seller&rdquo; sa hanggang 3 menu items o Package Promo para bumida sila sa pinaka-itaas ng shop mo!
+                Mark up to 3 items as Best Seller.
               </p>
             </div>
           ) : (
@@ -933,8 +933,8 @@ export function PackagePromoDialog({
               </h3>
               <p className="text-[11px] text-[#4B6882] truncate">
                 {step === 'PICK'
-                  ? 'Parang oorder ka lang sa sarili mong shop — i-add ang mga kasama sa combo!'
-                  : `${totalPickedQty} item${totalPickedQty === 1 ? '' : 's'} napili • Regular Total: ${formatPeso(originalPrice)}`}
+                  ? 'Add items for this combo.'
+                  : `${totalPickedQty} item${totalPickedQty === 1 ? '' : 's'} • Regular: ${formatPeso(originalPrice)}`}
               </p>
             </div>
           </div>

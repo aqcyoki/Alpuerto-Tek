@@ -45,6 +45,7 @@ import {
   ApprovalStatus,
   BanRecord,
   BannerTargetKey,
+  calculateStoreServiceFee,
   ConductReport,
   DashboardRole,
   DEFAULT_STORE_CATEGORIES,
@@ -88,7 +89,10 @@ export function AdminDashboard({
   onDismissReport,
   onToggleStoreApproved,
   onUpdatePricingConfig,
+  onToggleDeliveryMethodEnabled,
   onUpdateStoreDeliveryFee,
+  onUpdateStoreServiceFee,
+  onMarkStoreServiceFeeRemitted,
   onUpdateBarangayPins,
   onUpdateStoreCategories,
   onCreateVoucherOffer,
@@ -129,7 +133,13 @@ export function AdminDashboard({
     nextPricing: DeliveryPricingConfig,
     applyPadalaBaseToAllStores: boolean
   ) => void;
+  onToggleDeliveryMethodEnabled: (
+    method: 'PASABAY' | 'PASUYO',
+    enabled: boolean
+  ) => void;
   onUpdateStoreDeliveryFee: (storeId: string, fee: number) => void;
+  onUpdateStoreServiceFee: (storeId: string, feePerOrder: number) => void;
+  onMarkStoreServiceFeeRemitted: (storeId: string) => void;
   onUpdateBarangayPins: (pins: DingalanBarangay[]) => void;
   onUpdateStoreCategories: (categories: string[]) => void;
   onCreateVoucherOffer: (params: {
@@ -340,10 +350,10 @@ export function AdminDashboard({
   const ActiveIcon = activeItem.icon;
 
   return (
-    <div className="flex min-h-[calc(100vh-65px)] bg-[#F3F9FF]">
+    <div className="flex min-h-[calc(100dvh-4rem)] bg-[#F3F9FF]">
       {/* Permanent Sidebar on >= md screens */}
       <aside className="hidden md:block w-[260px] shrink-0 border-r border-[#BDDDF4] bg-white">
-        <div className="sticky top-[65px] h-[calc(100vh-65px)]">
+        <div className="sticky top-16 h-[calc(100dvh-4rem)]">
           {SidebarContent()}
         </div>
       </aside>
@@ -364,7 +374,7 @@ export function AdminDashboard({
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Subheader bar */}
-        <div className="bg-white border-b border-[#BDDDF4] px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2 sticky top-[61px] z-20">
+        <div className="sticky-tab-bar px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
@@ -441,9 +451,12 @@ export function AdminDashboard({
             <AdminStoresTab
               stores={stores}
               products={products}
+              orders={allOrders}
               storeCategories={storeCategories}
               onUpdateStoreCategories={onUpdateStoreCategories}
               onToggleApproved={onToggleStoreApproved}
+              onUpdateStoreServiceFee={onUpdateStoreServiceFee}
+              onMarkStoreServiceFeeRemitted={onMarkStoreServiceFeeRemitted}
             />
           )}
 
@@ -476,6 +489,7 @@ export function AdminDashboard({
               stores={stores}
               voucherOffers={voucherOffers}
               onUpdatePricingConfig={onUpdatePricingConfig}
+              onToggleDeliveryMethodEnabled={onToggleDeliveryMethodEnabled}
               onUpdateStoreFee={onUpdateStoreDeliveryFee}
               onCreateVoucherOffer={onCreateVoucherOffer}
               onToggleVoucherOffer={onToggleVoucherOffer}
@@ -536,6 +550,13 @@ function AdminOverviewTab({
   const openTickets = tickets.filter(
     (t) => t.status !== TicketStatus.RESOLVED
   ).length;
+  const totalUnremittedServiceFee = stores.reduce(
+    (sum, store) => sum + calculateStoreServiceFee(store, orders).unremittedAmount,
+    0
+  );
+  const storesWithBalanceCount = stores.filter(
+    (store) => calculateStoreServiceFee(store, orders).unremittedAmount > 0
+  ).length;
 
   return (
     <div className="space-y-3.5">
@@ -552,7 +573,7 @@ function AdminOverviewTab({
             Pabili Po • Dingalan Admin
           </h3>
           <p className="text-xs text-[#E0F2FE]">
-            Manage Dingalan route pins, delivery pricing, vouchers, merchant permits, riders, and reports.
+            Manage routes, pricing, stores, riders &amp; reports.
           </p>
         </div>
       </div>
@@ -582,6 +603,28 @@ function AdminOverviewTab({
           icon={<Bike className="w-4.5 h-4.5" />}
           accentClass="bg-[#0EA5E9]/15 text-[#0EA5E9]"
         />
+      </div>
+
+      {/* Total Unremitted Service Fee across ALL stores */}
+      <div className="bg-amber-50/90 border border-amber-200 rounded-[20px] p-4 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-700 flex items-center justify-center shrink-0">
+            <Coins className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-bold uppercase tracking-wide text-amber-900">
+              Service Fee (All Stores Total)
+            </p>
+            <p className="font-display text-2xl font-bold text-[#0F2438] leading-tight">
+              {formatPeso(totalUnremittedServiceFee)}
+            </p>
+            <p className="text-[11px] text-amber-900/80">
+              {storesWithBalanceCount > 0
+                ? `${storesWithBalanceCount} store(s) pending remittance.`
+                : 'All stores settled.'}
+            </p>
+          </div>
+        </div>
       </div>
 
       <div className="space-y-2.5">
@@ -1038,7 +1081,7 @@ function AdminUserApprovalsTab({
   return (
     <div className="space-y-3">
       <p className="text-xs text-[#4B6882]">
-        Review Merchant business permits and Rider base locations before approving. Customers are automatically activated.
+        Approve Merchant permits &amp; Rider locations.
       </p>
 
       {actionableUsers.map((user) => {
@@ -1489,17 +1532,26 @@ function ConfirmBanModal({
 function AdminStoresTab({
   stores,
   products,
+  orders,
   storeCategories,
   onUpdateStoreCategories,
   onToggleApproved,
+  onUpdateStoreServiceFee,
+  onMarkStoreServiceFeeRemitted,
 }: {
   stores: Store[];
   products: Product[];
+  orders: Order[];
   storeCategories: string[];
   onUpdateStoreCategories: (categories: string[]) => void;
   onToggleApproved: (store: Store) => void;
+  onUpdateStoreServiceFee: (storeId: string, feePerOrder: number) => void;
+  onMarkStoreServiceFeeRemitted: (storeId: string) => void;
 }) {
   const [newCategoryInput, setNewCategoryInput] = useState('');
+  const [serviceFeeDrafts, setServiceFeeDrafts] = useState<
+    Record<string, string>
+  >({});
 
   const handleAddStoreCategory = () => {
     const clean = newCategoryInput.trim();
@@ -1529,7 +1581,7 @@ function AdminStoresTab({
               Allowed Merchant Store Categories ({storeCategories.length})
             </h4>
             <p className="text-xs text-[#4B6882]">
-              Ito lang ang mga categories na lalabas sa dropdown kapag nag-register ang bagong Merchant.
+              Shown during Merchant registration.
             </p>
           </div>
           <button
@@ -1586,45 +1638,128 @@ function AdminStoresTab({
       <div className="space-y-2.5">
         {stores.map((store) => {
           const count = products.filter((p) => p.storeId === store.id).length;
+          const feeSummary = calculateStoreServiceFee(store, orders);
+          const draftValue =
+            serviceFeeDrafts[store.id] ??
+            String(store.serviceFeePerOrder ?? 0);
+          const parsedDraft = Number(draftValue);
+          const isValidFee =
+            draftValue.trim() !== '' &&
+            Number.isFinite(parsedDraft) &&
+            parsedDraft >= 0 &&
+            parsedDraft <= 5000;
+
           return (
             <div
               key={store.id}
-              className="bg-white rounded-[18px] p-4 border border-[#BDDDF4]/70 shadow-xs flex items-center justify-between gap-3"
+              className="bg-white rounded-[18px] p-4 border border-[#BDDDF4]/70 shadow-xs space-y-3"
             >
-              <div className="min-w-0">
-                <h4 className="font-display text-base font-bold text-[#0F2438] truncate">
-                  {store.name}
-                </h4>
-                <p className="text-xs text-[#4B6882]">
-                  {store.category} • {store.barangay} • {count} products
-                </p>
-                {store.businessPermitNumber && (
-                  <p className="text-[11px] text-[#0284C7] font-semibold">
-                    Permit: {store.businessPermitNumber}
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h4 className="font-display text-base font-bold text-[#0F2438] truncate">
+                    {store.name}
+                  </h4>
+                  <p className="text-xs text-[#4B6882]">
+                    {store.category} • {store.barangay} • {count} products
                   </p>
-                )}
-                <p
-                  className={`text-xs font-semibold mt-0.5 ${
-                    store.approved ? 'text-[#0EA5E9]' : 'text-red-600'
+                  {store.businessPermitNumber && (
+                    <p className="text-[11px] text-[#0284C7] font-semibold">
+                      Permit: {store.businessPermitNumber}
+                    </p>
+                  )}
+                  <p
+                    className={`text-xs font-semibold mt-0.5 ${
+                      store.approved ? 'text-[#0EA5E9]' : 'text-red-600'
+                    }`}
+                  >
+                    {store.approved ? 'Approved & Visible' : 'Suspended by Admin'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onToggleApproved(store)}
+                  className={`w-12 h-6.5 rounded-full transition-colors p-0.5 shrink-0 cursor-pointer ${
+                    store.approved ? 'bg-[#0284C7]' : 'bg-slate-300'
                   }`}
+                  aria-label={`Toggle approval for ${store.name}`}
                 >
-                  {store.approved ? 'Approved & Visible' : 'Suspended by Admin'}
-                </p>
+                  <div
+                    className={`w-5.5 h-5.5 rounded-full bg-white shadow transition-transform ${
+                      store.approved ? 'translate-x-5.5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => onToggleApproved(store)}
-                className={`w-12 h-6.5 rounded-full transition-colors p-0.5 shrink-0 cursor-pointer ${
-                  store.approved ? 'bg-[#0284C7]' : 'bg-slate-300'
-                }`}
-                aria-label={`Toggle approval for ${store.name}`}
-              >
-                <div
-                  className={`w-5.5 h-5.5 rounded-full bg-white shadow transition-transform ${
-                    store.approved ? 'translate-x-5.5' : 'translate-x-0'
-                  }`}
-                />
-              </button>
+
+              {/* Per-Store Service Fee (Commission) & Remittance Control */}
+              <div className="bg-[#F3F9FF] rounded-xl p-3 border border-[#BDDDF4] space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-[#082F49]">
+                      Service Fee Balance
+                    </p>
+                    <p className="font-display text-lg font-bold text-[#0F2438]">
+                      {formatPeso(feeSummary.unremittedAmount)}
+                      <span className="text-[11px] font-normal text-[#4B6882] ml-1.5">
+                        ({feeSummary.unremittedOrderCount} delivered ×{' '}
+                        {formatPeso(feeSummary.rate)})
+                      </span>
+                    </p>
+                    {feeSummary.lastRemittedAt > 0 && (
+                      <p className="text-[10px] text-[#4B6882]">
+                        Last remitted:{' '}
+                        {new Date(feeSummary.lastRemittedAt).toLocaleString(
+                          'en-PH',
+                          {
+                            month: 'short',
+                            day: 'numeric',
+                            year: 'numeric',
+                            hour: 'numeric',
+                            minute: '2-digit',
+                          }
+                        )}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={feeSummary.unremittedAmount <= 0}
+                    onClick={() => onMarkStoreServiceFeeRemitted(store.id)}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer shrink-0"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Mark Remitted
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2 pt-1">
+                  <label className="text-[11px] font-semibold text-[#4B6882] shrink-0">
+                    Commission per Order (₱):
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={5000}
+                    step="0.5"
+                    value={draftValue}
+                    onChange={(e) =>
+                      setServiceFeeDrafts((prev) => ({
+                        ...prev,
+                        [store.id]: e.target.value,
+                      }))
+                    }
+                    className="w-24 rounded-lg border border-[#BDDDF4] bg-white px-2.5 py-1.5 text-xs font-bold text-[#0F2438]"
+                  />
+                  <button
+                    type="button"
+                    disabled={!isValidFee}
+                    onClick={() => onUpdateStoreServiceFee(store.id, parsedDraft)}
+                    className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold disabled:opacity-40 cursor-pointer"
+                  >
+                    Save Fee
+                  </button>
+                </div>
+              </div>
             </div>
           );
         })}
@@ -1704,6 +1839,7 @@ function AdminDeliveryPricingTab({
   stores,
   voucherOffers,
   onUpdatePricingConfig,
+  onToggleDeliveryMethodEnabled,
   onUpdateStoreFee,
   onCreateVoucherOffer,
   onToggleVoucherOffer,
@@ -1715,6 +1851,10 @@ function AdminDeliveryPricingTab({
   onUpdatePricingConfig: (
     nextPricing: DeliveryPricingConfig,
     applyPadalaBaseToAllStores: boolean
+  ) => void;
+  onToggleDeliveryMethodEnabled: (
+    method: 'PASABAY' | 'PASUYO',
+    enabled: boolean
   ) => void;
   onUpdateStoreFee: (storeId: string, fee: number) => void;
   onCreateVoucherOffer: (params: {
@@ -1799,12 +1939,17 @@ function AdminDeliveryPricingTab({
     parsedVoucherPts > 0 &&
     parsedVoucherPts <= 100;
 
+  const pasabayOn = pricingConfig.pasabayEnabled !== false;
+  const pasuyoOn = pricingConfig.pasuyoEnabled !== false;
+
   const buildNextConfig = (): DeliveryPricingConfig => ({
     defaultDeliveryFee: Math.round(parsedPadalaBase),
     padalaExtraPercentPerKm: Math.round(parsedPadalaExtra),
     pasabayDiscountPercent: Math.round(parsedPasabayDisc),
     pasuyoBaseFee: Math.round(parsedPasuyoBase),
     pasuyoExtraPercentPerKm: Math.round(parsedPasuyoExtra),
+    pasabayEnabled: pasabayOn,
+    pasuyoEnabled: pasuyoOn,
   });
 
   return (
@@ -1814,8 +1959,68 @@ function AdminDeliveryPricingTab({
           Delivery Pricing &amp; Voucher Management
         </h3>
         <p className="text-xs text-[#4B6882]">
-          Configure distance-based pricing for Padala, Pasabay, and Pasuyo, plus Customer Free Delivery Vouchers.
+          Delivery rates, toggles &amp; vouchers.
         </p>
+      </div>
+
+      {/* Delivery Methods ON / OFF Controls */}
+      <div className="bg-white rounded-[20px] p-4 border border-[#BDDDF4]/70 shadow-xs space-y-3">
+        <div>
+          <h4 className="font-display text-base font-bold text-[#0F2438]">
+            Delivery Method Availability
+          </h4>
+          <p className="text-xs text-[#4B6882]">
+            Toggle checkout availability.
+          </p>
+        </div>
+
+        <div className="grid sm:grid-cols-2 gap-2.5">
+          <div className="rounded-xl p-3 bg-[#F3F9FF] border border-[#BDDDF4] flex items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-bold text-[#0F2438]">Pasabay (Batch Route)</p>
+              <p className={`text-[11px] font-semibold ${pasabayOn ? 'text-emerald-700' : 'text-red-600'}`}>
+                {pasabayOn ? 'ON — Available to Customers' : 'OFF — Disabled in Checkout'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onToggleDeliveryMethodEnabled('PASABAY', !pasabayOn)}
+              className={`w-12 h-6.5 rounded-full transition-colors p-0.5 shrink-0 cursor-pointer ${
+                pasabayOn ? 'bg-[#0284C7]' : 'bg-slate-300'
+              }`}
+              aria-label="Toggle Pasabay delivery method"
+            >
+              <div
+                className={`w-5.5 h-5.5 rounded-full bg-white shadow transition-transform ${
+                  pasabayOn ? 'translate-x-5.5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="rounded-xl p-3 bg-[#F3F9FF] border border-[#BDDDF4] flex items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-bold text-[#0F2438]">Pasuyo (Dedicated Express)</p>
+              <p className={`text-[11px] font-semibold ${pasuyoOn ? 'text-emerald-700' : 'text-red-600'}`}>
+                {pasuyoOn ? 'ON — Available to Customers' : 'OFF — Disabled in Checkout'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onToggleDeliveryMethodEnabled('PASUYO', !pasuyoOn)}
+              className={`w-12 h-6.5 rounded-full transition-colors p-0.5 shrink-0 cursor-pointer ${
+                pasuyoOn ? 'bg-[#0284C7]' : 'bg-slate-300'
+              }`}
+              aria-label="Toggle Pasuyo delivery method"
+            >
+              <div
+                className={`w-5.5 h-5.5 rounded-full bg-white shadow transition-transform ${
+                  pasuyoOn ? 'translate-x-5.5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* 3 Delivery Modes Pricing Card */}
@@ -1943,7 +2148,7 @@ function AdminDeliveryPricingTab({
             Free Delivery Voucher Offers (Customer Points Shop)
           </h4>
           <p className="text-xs text-[#4B6882]">
-            Customers earn +0.05 Pabili Rewards pts per delivered order to redeem single-use Free Delivery vouchers below (+0.25 Referral pts on new signups are tracked separately).
+            Redeemable with Pabili Rewards (+0.05 pts/order).
           </p>
         </div>
 

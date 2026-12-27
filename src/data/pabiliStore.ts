@@ -198,6 +198,171 @@ export function buildBatchGroupKey(
   return `batch_${storeId}_${slug || 'dingalan'}`;
 }
 
+export const MAX_BATCH_ORDERS = 5;
+
+/**
+ * Strips a trailing numeric overflow suffix (e.g. "Ibona 2" -> "Ibona")
+ * so all overflow baskets for the same route share a base route name.
+ */
+export function getBaseRouteName(routeName: string): string {
+  const trimmed = routeName.trim() || 'Dingalan Route';
+  const match = trimmed.match(/^(.*?)\s+([2-9]\d*)$/);
+  return match ? match[1].trim() : trimmed;
+}
+
+/**
+ * Returns 0-based bucket index from a route name (e.g. "Ibona" -> 0, "Ibona 2" -> 1).
+ */
+export function getRouteBucketIndex(routeName: string): number {
+  const trimmed = routeName.trim();
+  const match = trimmed.match(/^(.*?)\s+([2-9]\d*)$/);
+  if (!match) return 0;
+  const num = Number(match[2]);
+  return Number.isFinite(num) && num >= 2 ? num - 1 : 0;
+}
+
+export function formatBatchRouteName(
+  baseRoute: string,
+  bucketIndex: number
+): string {
+  const clean = getBaseRouteName(baseRoute);
+  return bucketIndex <= 0 ? clean : `${clean} ${bucketIndex + 1}`;
+}
+
+function isActiveStagedPasabayOrder(o: Order, storeId: string): boolean {
+  return (
+    o.storeId === storeId &&
+    o.deliveryMethod === 'PASABAY' &&
+    Boolean(o.pasabayBatchStaged) &&
+    o.status !== OrderStatus.DELIVERED &&
+    o.status !== OrderStatus.CANCELLED
+  );
+}
+
+/**
+ * Picks the first route basket with fewer than MAX_BATCH_ORDERS (5) active orders.
+ * Example: 5 orders in "Ibona" -> 6th order goes into "Ibona 2".
+ */
+export function pickNextBatchRouteAndKey(
+  storeId: string,
+  requestedRouteName: string,
+  allOrders: Order[]
+): { batchRouteName: string; batchGroupKey: string; bucketIndex: number } {
+  const baseRoute = getBaseRouteName(requestedRouteName);
+  const baseLower = baseRoute.toLowerCase();
+
+  const bucketCounts = new Map<number, number>();
+  for (const ord of allOrders) {
+    if (!isActiveStagedPasabayOrder(ord, storeId)) continue;
+    const ordRoute = ord.batchRouteName?.trim() || '';
+    if (!ordRoute) continue;
+    if (getBaseRouteName(ordRoute).toLowerCase() !== baseLower) continue;
+    const bIdx = getRouteBucketIndex(ordRoute);
+    bucketCounts.set(bIdx, (bucketCounts.get(bIdx) ?? 0) + 1);
+  }
+
+  let chosenIndex = 0;
+  while ((bucketCounts.get(chosenIndex) ?? 0) >= MAX_BATCH_ORDERS) {
+    chosenIndex += 1;
+  }
+
+  const batchRouteName = formatBatchRouteName(baseRoute, chosenIndex).slice(0, 120);
+  const batchGroupKey = buildBatchGroupKey(storeId, batchRouteName);
+  return { batchRouteName, batchGroupKey, bucketIndex: chosenIndex };
+}
+
+export interface BatchRebalanceUpdate {
+  orderId: string;
+  batchRouteName: string;
+  batchGroupKey: string;
+}
+
+/**
+ * Computes FIFO backfill updates across all active staged Pasabay baskets for a store.
+ * When a slot opens in "Ibona" (< 5 orders), the earliest (createdAt ascending)
+ * order from "Ibona 2" moves up into "Ibona" (cascading from "Ibona 3" -> "Ibona 2", etc.).
+ */
+export function computeFifoBatchRebalance(
+  storeId: string,
+  allOrders: Order[],
+  onlyBaseRoute?: string
+): BatchRebalanceUpdate[] {
+  const targetBaseLower = onlyBaseRoute
+    ? getBaseRouteName(onlyBaseRoute).toLowerCase()
+    : null;
+
+  const byBaseRoute = new Map<string, { displayBase: string; orders: Order[] }>();
+  for (const ord of allOrders) {
+    if (!isActiveStagedPasabayOrder(ord, storeId)) continue;
+    const rawRoute = ord.batchRouteName?.trim() || '';
+    if (!rawRoute) continue;
+    const displayBase = getBaseRouteName(rawRoute);
+    const key = displayBase.toLowerCase();
+    if (targetBaseLower && key !== targetBaseLower) continue;
+    const group = byBaseRoute.get(key) ?? { displayBase, orders: [] };
+    group.orders.push(ord);
+    byBaseRoute.set(key, group);
+  }
+
+  const updates: BatchRebalanceUpdate[] = [];
+  for (const { displayBase, orders: groupOrders } of byBaseRoute.values()) {
+    // Only need to rebalance if there is an overflow bucket or gaps
+    if (groupOrders.length === 0) continue;
+
+    // Sort FIFO: earliest createdAt first (tie-break by order id for determinism)
+    const sorted = [...groupOrders].sort((a, b) => {
+      const diff = (a.createdAt || 0) - (b.createdAt || 0);
+      if (diff !== 0) return diff;
+      return a.id.localeCompare(b.id);
+    });
+
+    // Keep rider-assigned orders pinned in their current bucket first so we don't disrupt
+    // active trips, then fill remaining slots in bucket 0, 1, 2... FIFO from unassigned orders.
+    const bucketBuckets: Order[][] = [];
+    const unassigned: Order[] = [];
+
+    for (const ord of sorted) {
+      if (ord.riderId) {
+        const idx = getRouteBucketIndex(ord.batchRouteName || displayBase);
+        while (bucketBuckets.length <= idx) bucketBuckets.push([]);
+        bucketBuckets[idx].push(ord);
+      } else {
+        unassigned.push(ord);
+      }
+    }
+
+    let cursor = 0;
+    for (const ord of unassigned) {
+      while ((bucketBuckets[cursor]?.length ?? 0) >= MAX_BATCH_ORDERS) {
+        cursor += 1;
+      }
+      while (bucketBuckets.length <= cursor) bucketBuckets.push([]);
+      bucketBuckets[cursor].push(ord);
+    }
+
+    bucketBuckets.forEach((bucketOrders, bucketIdx) => {
+      const expectedRoute = formatBatchRouteName(displayBase, bucketIdx).slice(0, 120);
+      const expectedKey = buildBatchGroupKey(storeId, expectedRoute);
+      for (const ord of bucketOrders) {
+        // Never move an already rider-claimed order
+        if (ord.riderId) continue;
+        if (
+          (ord.batchRouteName || '').trim() !== expectedRoute ||
+          (ord.batchGroupKey || '').trim() !== expectedKey
+        ) {
+          updates.push({
+            orderId: ord.id,
+            batchRouteName: expectedRoute,
+            batchGroupKey: expectedKey,
+          });
+        }
+      }
+    });
+  }
+
+  return updates;
+}
+
 export function createOrderObject(params: {
   customer: UserProfile;
   store: Store;

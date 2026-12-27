@@ -26,9 +26,11 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import {
   BOOTSTRAP_ADMIN_EMAIL,
   buildApprovedMerchantStore,
-  buildBatchGroupKey,
   buildRegistrationProfile,
+  computeFifoBatchRebalance,
   createOrderObject,
+  getBaseRouteName,
+  pickNextBatchRouteAndKey,
   createUniqueReferralCode,
   findBanForContact,
   generateBaseReferralCode,
@@ -170,6 +172,12 @@ function mapStoreDoc(raw: Record<string, unknown>, id: string): Store {
     deliveryFee: Number.isFinite(Number(raw.deliveryFee))
       ? Number(raw.deliveryFee)
       : DEFAULT_DELIVERY_PRICING.defaultDeliveryFee,
+    serviceFeePerOrder: Number.isFinite(Number(raw.serviceFeePerOrder))
+      ? Math.max(0, Number(raw.serviceFeePerOrder))
+      : 0,
+    serviceFeeRemittedAt: Number.isFinite(Number(raw.serviceFeeRemittedAt))
+      ? Math.max(0, Number(raw.serviceFeeRemittedAt))
+      : 0,
     storeLat: Number.isFinite(Number(raw.storeLat)) && Number(raw.storeLat) !== 0
       ? Number(raw.storeLat)
       : DingalanGeo.CENTER_LAT,
@@ -484,6 +492,8 @@ function parseAppConfigDoc(raw: Record<string, unknown>): {
       Number.isFinite(pasuyoExtra) && pasuyoExtra >= 0
         ? pasuyoExtra
         : DEFAULT_DELIVERY_PRICING.pasuyoExtraPercentPerKm,
+    pasabayEnabled: raw.pasabayEnabled !== false,
+    pasuyoEnabled: raw.pasuyoEnabled !== false,
   };
 
   let barangays = DingalanGeo.BARANGAYS;
@@ -572,6 +582,7 @@ export function App() {
   const prevOnlineRiderCountRef = useRef<number>(0);
   const riderHealCheckedRef = useRef<string | null>(null);
   const referralBackfillCheckedRef = useRef<string | null>(null);
+  const batchRebalanceInFlightRef = useRef<boolean>(false);
 
   if (fatalError) {
     throw fatalError;
@@ -1565,6 +1576,57 @@ export function App() {
     offerOrderToNextRider,
   ]);
 
+  // Automatic FIFO Batch Order Backfill for Merchant:
+  // If any order in "Ibona" is cancelled (even by customer), move the earliest
+  // waiting order from "Ibona 2" up into "Ibona" (max 5 per basket).
+  useEffect(() => {
+    if (
+      !currentUid ||
+      currentRole !== DashboardRole.MERCHANT ||
+      currentApproval !== ApprovalStatus.APPROVED ||
+      batchRebalanceInFlightRef.current
+    ) {
+      return;
+    }
+    const ownedStoreIds = Array.from(
+      new Set(
+        stores
+          .filter((s) => s.ownerId === currentUid && s.approved)
+          .map((s) => s.id)
+      )
+    );
+    if (ownedStoreIds.length === 0) return;
+
+    const allUpdates = ownedStoreIds.flatMap((storeId) =>
+      computeFifoBatchRebalance(storeId, orders)
+    );
+    if (allUpdates.length === 0) return;
+
+    batchRebalanceInFlightRef.current = true;
+    const batch = writeBatch(db);
+    for (const upd of allUpdates) {
+      batch.update(doc(db, 'orders', upd.orderId), {
+        batchRouteName: upd.batchRouteName,
+        batchGroupKey: upd.batchGroupKey,
+        trackingNote: `Moved up (FIFO) to Pasabay Batch Order (${upd.batchRouteName}).`,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    batch
+      .commit()
+      .then(() => {
+        showToast(
+          `Batch updated (FIFO): ${allUpdates.length} order moved up to fill an open slot.`
+        );
+      })
+      .catch((err) => {
+        console.warn('Batch FIFO backfill skipped:', err);
+      })
+      .finally(() => {
+        batchRebalanceInFlightRef.current = false;
+      });
+  }, [currentUid, currentRole, currentApproval, stores, orders]);
+
   // Real-Time Mobile/Device Notification Watcher
   // Rules:
   // - Customer places order -> Notify Merchant
@@ -2449,12 +2511,45 @@ export function App() {
     const targetOrder = orders.find((o) => o.id === orderId);
     if (isMerchantStoreSuspended(targetOrder?.storeId)) return;
     try {
-      await updateDoc(doc(db, 'orders', orderId), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'orders', orderId), {
         status: OrderStatus.CANCELLED,
         trackingNote: reason.trim() || 'Cancelled by store',
         updatedAt: serverTimestamp(),
       });
-      showToast('Order declined.');
+
+      let promotedCount = 0;
+      if (
+        targetOrder &&
+        targetOrder.deliveryMethod === 'PASABAY' &&
+        targetOrder.pasabayBatchStaged &&
+        targetOrder.batchRouteName
+      ) {
+        const remainingOrders = orders.map((o) =>
+          o.id === orderId ? { ...o, status: OrderStatus.CANCELLED } : o
+        );
+        const promotions = computeFifoBatchRebalance(
+          targetOrder.storeId,
+          remainingOrders,
+          getBaseRouteName(targetOrder.batchRouteName)
+        );
+        promotedCount = promotions.length;
+        for (const upd of promotions) {
+          batch.update(doc(db, 'orders', upd.orderId), {
+            batchRouteName: upd.batchRouteName,
+            batchGroupKey: upd.batchGroupKey,
+            trackingNote: `Moved up (FIFO) to Pasabay Batch Order (${upd.batchRouteName}) after a cancellation.`,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      await batch.commit();
+      showToast(
+        promotedCount > 0
+          ? `Order declined. ${promotedCount} order moved up (FIFO) into the open batch slot.`
+          : 'Order declined.'
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
     }
@@ -2526,27 +2621,29 @@ export function App() {
       showToast('Only Pasabay orders can be placed into Batch Order.');
       return;
     }
-    const cleanRoute = routeName.trim() || 'Dingalan Route';
-    const nextBatchKey = buildBatchGroupKey(targetOrder.storeId, cleanRoute);
+    const baseRoute = getBaseRouteName(routeName || 'Dingalan Route');
+    const { batchRouteName: assignedRoute, batchGroupKey: nextBatchKey, bucketIndex } =
+      pickNextBatchRouteAndKey(targetOrder.storeId, baseRoute, orders);
     try {
       await updateDoc(doc(db, 'orders', orderId), {
         pasabayBatchStaged: true,
-        batchRouteName: cleanRoute.slice(0, 120),
+        batchRouteName: assignedRoute,
         batchGroupKey: nextBatchKey,
-        trackingNote: `Placed in Pasabay Batch Order (${cleanRoute}) — waiting for Rider acceptance before kitchen preparation.`,
+        trackingNote: `Placed in Pasabay Batch Order (${assignedRoute}) — waiting for Rider acceptance before kitchen preparation.`,
         updatedAt: serverTimestamp(),
       });
       const updatedOrder: Order = {
         ...targetOrder,
         pasabayBatchStaged: true,
-        batchRouteName: cleanRoute,
+        batchRouteName: assignedRoute,
         batchGroupKey: nextBatchKey,
       };
       const offered = await offerOrderToNextRider(updatedOrder, [], true);
+      const overflowNote = bucketIndex > 0 ? ` (${baseRoute} is full at 5 orders)` : '';
       showToast(
         offered
-          ? `Order placed in Batch Order (${cleanRoute}) & sent to Rider Jobs!`
-          : `Order placed in Batch Order (${cleanRoute}) — waiting for online rider.`
+          ? `Placed in ${assignedRoute}${overflowNote} & sent to Rider Jobs!`
+          : `Placed in ${assignedRoute}${overflowNote} — waiting for online rider.`
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
@@ -3859,6 +3956,59 @@ export function App() {
     }
   };
 
+  const handleUpdateStoreServiceFee = async (storeId: string, feePerOrder: number) => {
+    const cleanFee = Math.max(0, Math.min(5000, Number(feePerOrder.toFixed(2))));
+    try {
+      await updateDoc(doc(db, 'stores', storeId), {
+        serviceFeePerOrder: cleanFee,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(`Service Fee per order set to ₱${cleanFee.toFixed(2)}.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `stores/${storeId}`);
+    }
+  };
+
+  const handleMarkStoreServiceFeeRemitted = async (storeId: string) => {
+    try {
+      await updateDoc(doc(db, 'stores', storeId), {
+        serviceFeeRemittedAt: Date.now(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast('Store Service Fee marked as remitted (reset to ₱0.00).');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `stores/${storeId}`);
+    }
+  };
+
+  const handleToggleDeliveryMethodEnabled = async (
+    method: 'PASABAY' | 'PASUYO',
+    enabled: boolean
+  ) => {
+    const nextPricing: DeliveryPricingConfig = {
+      ...pricingConfig,
+      pasabayEnabled:
+        method === 'PASABAY' ? enabled : pricingConfig.pasabayEnabled !== false,
+      pasuyoEnabled:
+        method === 'PASUYO' ? enabled : pricingConfig.pasuyoEnabled !== false,
+    };
+    try {
+      await setDoc(doc(db, 'config', 'app'), {
+        ...nextPricing,
+        barangayPins,
+        storeCategories,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(
+        `${method === 'PASABAY' ? 'Pasabay' : 'Pasuyo'} delivery turned ${
+          enabled ? 'ON' : 'OFF'
+        }.`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'config/app');
+    }
+  };
+
   const handleUpdateDashboardBanner = async (
     target: BannerTargetKey,
     imageData: string
@@ -4066,34 +4216,46 @@ export function App() {
   // --- Screen Routing ---
   if (unregisteredEmail) {
     return (
-      <div className="min-h-screen bg-[#F3F9FF]">
-        <UnregisteredAccountNoticeScreen
-          displayName={firebaseUser?.displayName || 'Ka-Pabili'}
-          email={unregisteredEmail}
-          onBackToLandingRegister={() => setUnregisteredEmail(null)}
-        />
+      <div className="min-h-screen bg-[#F3F9FF] flex flex-col">
+        <div className="flex-1">
+          <UnregisteredAccountNoticeScreen
+            displayName={firebaseUser?.displayName || 'Ka-Pabili'}
+            email={unregisteredEmail}
+            onBackToLandingRegister={() => setUnregisteredEmail(null)}
+          />
+        </div>
+        <footer className="py-4 px-4 text-center text-xs text-[#4B6882] border-t border-[#BDDDF4]/60 bg-white/70">
+          © 2027 Alpuerto Tek. All rights reserved.
+        </footer>
       </div>
     );
   }
 
   if (!currentUser) {
     return (
-      <AuthScreen
-        landingBannerImageData={dashboardBanners.LANDING_HERO}
-        barangays={barangayPins}
-        storeCategories={storeCategories}
-        liveStats={liveStats}
-        signedInGoogleUser={
-          firebaseUser
-            ? {
-                email: firebaseUser.email || '',
-                displayName: firebaseUser.displayName || '',
-              }
-            : null
-        }
-        onSubmitRegistration={handleSubmitRegistration}
-        onGoogleSignIn={handleGoogleSignIn}
-      />
+      <div className="min-h-screen bg-[#F3F9FF] flex flex-col">
+        <div className="flex-1">
+          <AuthScreen
+            landingBannerImageData={dashboardBanners.LANDING_HERO}
+            barangays={barangayPins}
+            storeCategories={storeCategories}
+            liveStats={liveStats}
+            signedInGoogleUser={
+              firebaseUser
+                ? {
+                    email: firebaseUser.email || '',
+                    displayName: firebaseUser.displayName || '',
+                  }
+                : null
+            }
+            onSubmitRegistration={handleSubmitRegistration}
+            onGoogleSignIn={handleGoogleSignIn}
+          />
+        </div>
+        <footer className="py-4 px-4 text-center text-xs text-[#4B6882] border-t border-[#BDDDF4]/60 bg-white/70">
+          © 2027 Alpuerto Tek. All rights reserved.
+        </footer>
+      </div>
     );
   }
 
@@ -4115,10 +4277,10 @@ export function App() {
     tickets.find((t) => t.id === activeTicketId) ?? null;
 
   return (
-    <div className="min-h-screen bg-[#F3F9FF] text-[#0F2438]">
+    <div className="min-h-dvh flex flex-col bg-[#F3F9FF] text-[#0F2438]">
       {/* Top App Bar */}
-      <header className="sticky top-0 z-30 bg-white border-b border-[#BDDDF4] px-4 py-2.5 shadow-2xs">
-        <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-md border-b border-[#BDDDF4] px-4 flex items-center shadow-[0_1px_8px_-4px_rgba(15,36,56,0.12)]">
+        <div className="max-w-6xl w-full mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src="/assets/aistudio/Podkova_3ce4c640.png"
@@ -4126,10 +4288,12 @@ export function App() {
               className="w-9 h-9 rounded-full bg-white p-0.5 object-contain border border-[#BDDDF4] shrink-0"
             />
             <div className="min-w-0">
-              <h1 className="font-display text-lg sm:text-xl font-bold text-[#0284C7] leading-tight truncate">
+              <h1 className="font-display text-base sm:text-lg font-bold text-[#0284C7] leading-tight truncate">
                 Pabili Po • Dingalan
               </h1>
-              <p className="text-[11px] text-[#4B6882] truncate">{subtitle}</p>
+              <p className="text-[11px] text-[#4B6882] truncate leading-tight">
+                {subtitle}
+              </p>
             </div>
           </div>
           <div className="flex items-center gap-1 shrink-0">
@@ -4170,7 +4334,7 @@ export function App() {
       </header>
 
       {/* Main Role Router */}
-      <main>
+      <main className="flex-1">
         {isAdmin ? (
           <AdminDashboard
             isAdmin={true}
@@ -4195,7 +4359,10 @@ export function App() {
             onDismissReport={handleAdminDismissReport}
             onToggleStoreApproved={handleAdminToggleStoreApproved}
             onUpdatePricingConfig={handleUpdatePricingConfig}
+            onToggleDeliveryMethodEnabled={handleToggleDeliveryMethodEnabled}
             onUpdateStoreDeliveryFee={handleUpdateStoreDeliveryFee}
+            onUpdateStoreServiceFee={handleUpdateStoreServiceFee}
+            onMarkStoreServiceFeeRemitted={handleMarkStoreServiceFeeRemitted}
             onUpdateBarangayPins={handleUpdateBarangayPins}
             onUpdateStoreCategories={handleUpdateStoreCategories}
             onCreateVoucherOffer={handleCreateVoucherOffer}
@@ -4327,6 +4494,11 @@ export function App() {
           />
         )}
       </main>
+
+      {/* Copyright Footer */}
+      <footer className="py-4 px-4 text-center text-xs text-[#4B6882] border-t border-[#BDDDF4]/60 bg-white/80">
+        © 2027 Alpuerto Tek. All rights reserved.
+      </footer>
 
       {/* Support Chatbox Overlay */}
       {activeTicket && (

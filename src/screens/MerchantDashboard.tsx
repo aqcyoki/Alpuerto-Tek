@@ -4,6 +4,7 @@ import {
   BarChart3,
   BellRing,
   CheckCircle2,
+  Coins,
   FolderPlus,
   Headset,
   ImagePlus,
@@ -31,10 +32,16 @@ import {
   MerchantShopPreviewTab,
   PackagePromoDialog,
 } from '../components/MerchantShopPreview';
-import { encodeImageFileToDataUrl } from '../data/pabiliStore';
+import {
+  encodeImageFileToDataUrl,
+  getBaseRouteName,
+  getRouteBucketIndex,
+  MAX_BATCH_ORDERS,
+} from '../data/pabiliStore';
 import { DingalanBarangay } from '../geo/dingalanGeo';
 import {
   ApprovalStatus,
+  calculateStoreServiceFee,
   CategoryDeliveryPromo,
   formatPeso,
   Order,
@@ -296,45 +303,46 @@ export function MerchantDashboard({
   };
 
   return (
-    <div className="max-w-3xl mx-auto pb-24">
-      {!isAccountApproved && (
-        <div className="px-4 pt-3">
-          <PendingApprovalBanner
-            approvalStatus={approvalStatus}
-            roleLabel="Merchant"
-            rejectionReason={rejectionReason}
-          />
-        </div>
-      )}
-
-      {isAccountApproved && isStoreDeactivatedByAdmin && (
-        <div className="px-4 pt-3">
-          <div className="w-full rounded-2xl p-4 bg-red-50 text-red-900 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="w-6 h-6 text-red-600 shrink-0 mt-0.5" />
-              <div>
-                <p className="text-sm font-bold">
-                  Your Shop Has Been Deactivated by Admin
-                </p>
-                <p className="text-xs opacity-90 mt-0.5">
-                  Admin temporarily suspended your store from Customer view. Please chat with the Admin in the Support feature to check the reason or request reactivation.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSelectedTab(5)}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold shrink-0 cursor-pointer"
-            >
-              <Headset className="w-4 h-4" />
-              Chat Admin in Support
-            </button>
+    <div className="pb-24">
+      <div className="max-w-3xl mx-auto">
+        {!isAccountApproved && (
+          <div className="px-4 pt-3">
+            <PendingApprovalBanner
+              approvalStatus={approvalStatus}
+              roleLabel="Merchant"
+              rejectionReason={rejectionReason}
+            />
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Store Status Header */}
-      <div className="px-4 pt-3">
+        {isAccountApproved && isStoreDeactivatedByAdmin && (
+          <div className="px-4 pt-3">
+            <div className="w-full rounded-2xl p-4 bg-red-50 text-red-900 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-sm font-bold">
+                    Shop Deactivated by Admin
+                  </p>
+                  <p className="text-xs opacity-90 mt-0.5">
+                    Message Admin in Support for details.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedTab(6)}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+              >
+                <Headset className="w-4 h-4" />
+                Support
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Store Status Header */}
+        <div className="px-4 pt-3 pb-3">
         <div className="bg-white rounded-[18px] overflow-hidden border border-[#BDDDF4]/70 shadow-xs">
           <div className="h-[105px] w-full overflow-hidden">
             <DashboardBannerImage
@@ -393,13 +401,13 @@ export function MerchantDashboard({
       {/* New Incoming Order Alert when Merchant is viewing another tab */}
       {selectedTab !== 0 &&
         activeOrders.some((o) => o.status === OrderStatus.PLACED) && (
-          <div className="px-4 pt-3">
+          <div className="px-4 pb-3">
             <div className="bg-[#0284C7] text-white rounded-2xl p-3 flex items-center justify-between gap-2 shadow-xs">
               <div className="flex items-center gap-2 min-w-0">
                 <BellRing className="w-4.5 h-4.5 shrink-0" />
                 <p className="text-xs font-bold truncate">
                   {activeOrders.filter((o) => o.status === OrderStatus.PLACED).length}{' '}
-                  new incoming order(s) waiting for confirmation!
+                  new order(s) waiting!
                 </p>
               </div>
               <button
@@ -412,34 +420,64 @@ export function MerchantDashboard({
             </div>
           </div>
         )}
-
-      {/* Tabs */}
-      <div className="mt-3 bg-white border-b border-[#BDDDF4] flex items-center overflow-x-auto no-scrollbar">
-        {[
-          `Orders (${activeOrders.length})`,
-          `Batch Order (${pasabayActiveOrders.length})`,
-          'Menu',
-          'Shop Preview',
-          'Sales Report',
-          'Reviews',
-          'Support',
-        ].map((label, idx) => (
-          <button
-            key={label}
-            type="button"
-            onClick={() => setSelectedTab(idx as 0 | 1 | 2 | 3 | 4 | 5 | 6)}
-            className={`shrink-0 py-3 px-3 text-[11px] sm:text-xs font-semibold border-b-2 transition-colors whitespace-nowrap text-center cursor-pointer ${
-              selectedTab === idx
-                ? 'border-[#0284C7] text-[#0284C7]'
-                : 'border-transparent text-[#4B6882] hover:text-[#0F2438]'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
       </div>
 
-      <div className="p-4">
+      {/* Smooth Frosted Sticky Tabs */}
+      <div className="sticky-tab-bar">
+        <div className="max-w-3xl mx-auto px-2 sm:px-4 flex items-center overflow-x-auto no-scrollbar">
+          {(
+            [
+              { idx: 0 as const, label: 'Orders', badge: activeOrders.length },
+              {
+                idx: 1 as const,
+                label: 'Batch Order',
+                badge: pasabayActiveOrders.length,
+              },
+              { idx: 2 as const, label: 'Menu', badge: 0 },
+              { idx: 3 as const, label: 'Shop Preview', badge: 0 },
+              { idx: 4 as const, label: 'Sales Report', badge: 0 },
+              { idx: 5 as const, label: 'Reviews', badge: 0 },
+              { idx: 6 as const, label: 'Support', badge: 0 },
+            ] as const
+          ).map((tab) => {
+            const isActive = selectedTab === tab.idx;
+            return (
+              <button
+                key={tab.label}
+                type="button"
+                onClick={(e) => {
+                  setSelectedTab(tab.idx);
+                  e.currentTarget.scrollIntoView({
+                    behavior: 'smooth',
+                    inline: 'center',
+                    block: 'nearest',
+                  });
+                }}
+                className={`shrink-0 py-3 px-3 text-xs font-semibold border-b-2 transition-all duration-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  isActive
+                    ? 'border-[#0284C7] text-[#0284C7] bg-[#E0F2FE]/45'
+                    : 'border-transparent text-[#4B6882] hover:text-[#0F2438] hover:bg-[#F3F9FF]'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {tab.badge > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none shrink-0 transition-colors ${
+                      isActive
+                        ? 'bg-[#0284C7] text-white'
+                        : 'bg-[#E0F2FE] text-[#0284C7]'
+                    }`}
+                  >
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="max-w-3xl mx-auto p-4">
         {/* TAB 0: ACTIVE ORDERS */}
         {selectedTab === 0 && (
           <div className="space-y-4">
@@ -606,7 +644,7 @@ export function MerchantDashboard({
                             </button>
                           </div>
                           <p className="text-[11px] text-indigo-900/90">
-                            Piliin ang route container sa Batch Order para pumasok ito sa Rider Jobs tab. Kailangan munang tanggapin ng Rider ang batch bago ito ihanda.
+                            Assign route before Rider acceptance.
                           </p>
                           <div className="flex flex-col sm:flex-row gap-2">
                             <select
@@ -643,10 +681,10 @@ export function MerchantDashboard({
                       {isPasabayWaitingRider && (
                         <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 text-xs text-amber-900 space-y-1">
                           <p className="font-bold">
-                            Nasa Batch Order ({order.batchRouteName}) — Hintayin muna i-accept ng Rider bago ihanda
+                            Batch: {order.batchRouteName} — Waiting for Rider
                           </p>
                           <p className="text-[11px]">
-                            Naka-send na ito sa Rider Jobs Tab. Magbubukas ang &ldquo;Start Preparing&rdquo; kapag tinanggap na ng rider ang batch order na ito.
+                            Sent to Rider Jobs. Unlocks once accepted.
                           </p>
                         </div>
                       )}
@@ -705,8 +743,8 @@ export function MerchantDashboard({
                               </p>
                               <p className="text-[11px] text-[#4B6882] mt-0.5">
                                 {isPasabay && !order.riderId
-                                  ? 'Tawagan si customer para ma-verify ang order, pagkatapos ay ilagay/hintayin sa Batch Order para i-accept ng Rider bago maghanda.'
-                                  : 'Tawagan muna si customer bago magluto/maghanda para sigurado ang order.'}
+                                  ? 'Confirm via call, then stage in Batch Order.'
+                                  : 'Confirm via call before preparing.'}
                               </p>
                             </div>
                             {order.callVerificationStatus ===
@@ -872,7 +910,7 @@ export function MerchantDashboard({
                             {pasabayOrders.length} Active Pasabay Order(s)
                           </p>
                           <p className="text-[11px] opacity-90">
-                            Ilagay ang mga Pasabay order sa Batch Order routes para tanggapin ng Rider bago ihanda.
+                            Stage in Batch Order routes.
                           </p>
                         </div>
                         <button
@@ -927,27 +965,55 @@ export function MerchantDashboard({
             (o) => Boolean(o.pasabayBatchStaged) || Boolean(o.riderId)
           );
 
-          const routeNames = Array.from(
+          // Base routes for the dropdown (system auto-overflows >5 into "Route 2", "Route 3", etc.)
+          const baseRouteNames = Array.from(
             new Set([
-              ...barangays.map((b) => b.name),
+              ...barangays.map((b) => getBaseRouteName(b.name)),
+              ...stagedPasabay
+                .map((o) =>
+                  o.batchRouteName?.trim()
+                    ? getBaseRouteName(o.batchRouteName)
+                    : ''
+                )
+                .filter(Boolean),
+            ])
+          );
+
+          // Display containers: all base routes + any active overflow buckets ("Ibona 2", etc.)
+          const containerRouteNames = Array.from(
+            new Set([
+              ...baseRouteNames,
               ...stagedPasabay
                 .map((o) => o.batchRouteName?.trim() || '')
                 .filter(Boolean),
             ])
           );
 
-          const sortedRoutes = [...routeNames].sort((a, b) => {
-            const countA = stagedPasabay.filter(
+          const countForContainer = (name: string) =>
+            stagedPasabay.filter(
               (o) =>
                 (o.batchRouteName || defaultRouteForOrder(o)).toLowerCase() ===
-                a.toLowerCase()
+                name.toLowerCase()
             ).length;
-            const countB = stagedPasabay.filter(
+
+          const countForBaseRoute = (name: string) => {
+            const baseLower = getBaseRouteName(name).toLowerCase();
+            return stagedPasabay.filter(
               (o) =>
-                (o.batchRouteName || defaultRouteForOrder(o)).toLowerCase() ===
-                b.toLowerCase()
+                getBaseRouteName(
+                  o.batchRouteName || defaultRouteForOrder(o)
+                ).toLowerCase() === baseLower
             ).length;
-            return countB - countA;
+          };
+
+          const sortedRoutes = [...containerRouteNames].sort((a, b) => {
+            const baseTotalDiff = countForBaseRoute(b) - countForBaseRoute(a);
+            if (baseTotalDiff !== 0) return baseTotalDiff;
+            const baseCmp = getBaseRouteName(a).localeCompare(
+              getBaseRouteName(b)
+            );
+            if (baseCmp !== 0) return baseCmp;
+            return getRouteBucketIndex(a) - getRouteBucketIndex(b);
           });
 
           return (
@@ -955,10 +1021,10 @@ export function MerchantDashboard({
               <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-3.5 space-y-1">
                 <h3 className="font-display text-base font-bold text-indigo-950 flex items-center gap-2">
                   <Route className="w-4.5 h-4.5 text-indigo-600" />
-                  Pasabay Batch Order Containers ({routeNames.length} Routes)
+                  Pasabay Batch Order Containers ({containerRouteNames.length} Baskets)
                 </h3>
                 <p className="text-xs text-indigo-900/90">
-                  Ilagay ang mga Pasabay orders sa tamang Barangay / Route container mula sa Admin Route Pins. Pagkalagay, papasok ito sa <strong>Rider Jobs Tab</strong> — kailangan munang i-accept ng Rider ang batch order bago ito ihanda ng merchant.
+                  Max {MAX_BATCH_ORDERS} orders/basket • Auto-overflow &amp; FIFO backfill
                 </p>
               </div>
 
@@ -1002,11 +1068,21 @@ export function MerchantDashboard({
                             }
                             className="flex-1 rounded-xl border border-[#BDDDF4] bg-[#F3F9FF] px-3 py-2 text-xs font-semibold text-[#0F2438]"
                           >
-                            {routeNames.map((rName) => (
-                              <option key={rName} value={rName}>
-                                {rName}
-                              </option>
-                            ))}
+                            {baseRouteNames.map((rName) => {
+                              const totalActiveOnBase = countForBaseRoute(rName);
+                              const nextBucket = Math.floor(
+                                totalActiveOnBase / MAX_BATCH_ORDERS
+                              );
+                              const targetLabel =
+                                nextBucket > 0
+                                  ? `${rName} (→ ${rName} ${nextBucket + 1})`
+                                  : `${rName} (${countForContainer(rName)}/${MAX_BATCH_ORDERS})`;
+                              return (
+                                <option key={rName} value={rName}>
+                                  {targetLabel}
+                                </option>
+                              );
+                            })}
                           </select>
                           <button
                             type="button"
@@ -1078,8 +1154,13 @@ export function MerchantDashboard({
                             <Layers className="w-3.5 h-3.5" />
                           </span>
                           <div className="min-w-0">
-                            <p className="font-display text-sm font-bold text-[#0F2438] truncate">
-                              {routeName}
+                            <p className="font-display text-sm font-bold text-[#0F2438] truncate flex items-center gap-1.5">
+                              <span>{routeName}</span>
+                              {getRouteBucketIndex(routeName) > 0 && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                                  Overflow
+                                </span>
+                              )}
                             </p>
                             {routeOrders.length > 0 && (
                               <p className="text-[11px] text-indigo-800 font-medium">
@@ -1090,13 +1171,15 @@ export function MerchantDashboard({
                         </div>
                         <span
                           className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold shrink-0 ${
-                            routeOrders.length > 0
+                            routeOrders.length >= MAX_BATCH_ORDERS
+                              ? 'bg-emerald-600 text-white'
+                              : routeOrders.length > 0
                               ? 'bg-indigo-600 text-white'
                               : 'bg-slate-100 text-slate-500'
                           }`}
                         >
-                          {routeOrders.length}{' '}
-                          {routeOrders.length === 1 ? 'order' : 'orders'}
+                          {routeOrders.length} / {MAX_BATCH_ORDERS}
+                          {routeOrders.length >= MAX_BATCH_ORDERS ? ' FULL' : ''}
                         </span>
                       </div>
 
@@ -1137,11 +1220,11 @@ export function MerchantDashboard({
                                     <strong>
                                       {offeredRider?.riderName || 'Nearest Rider'}
                                     </strong>{' '}
-                                    • {batchOfferSecs}s left. Need muna i-accept bago ihanda.
+                                    • {batchOfferSecs}s left
                                   </p>
                                 ) : (
                                   <p className="text-[11px] text-[#4B6882]">
-                                    Need muna tanggapin ng Rider ang batch order na ito bago mag-prepare.
+                                    Waiting for Rider acceptance.
                                   </p>
                                 )}
                               </div>
@@ -1191,7 +1274,7 @@ export function MerchantDashboard({
 
                                 {!ord.riderId ? (
                                   <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
-                                    Locked for Preparation — hintayin muna ang Rider acceptance.
+                                    Locked — waiting for Rider.
                                   </p>
                                 ) : (ord.status === OrderStatus.PLACED ||
                                     ord.status ===
@@ -1593,6 +1676,7 @@ export function MerchantDashboard({
         {/* TAB 4: SALES REPORT */}
         {selectedTab === 4 && (
           <MerchantSalesReportTab
+            store={displayStore}
             storeName={displayStore.name}
             allStoreOrders={storeOrders}
             deliveredOrders={deliveredOrders}
@@ -1947,11 +2031,13 @@ export function MerchantDashboard({
 }
 
 function MerchantSalesReportTab({
+  store,
   storeName,
   allStoreOrders,
   deliveredOrders,
   cancelledOrders,
 }: {
+  store: Store;
   storeName: string;
   allStoreOrders: Order[];
   deliveredOrders: Order[];
@@ -1959,6 +2045,10 @@ function MerchantSalesReportTab({
 }) {
   const [filterView, setFilterView] = useState<'ALL' | 'DELIVERED' | 'CANCELLED'>(
     'ALL'
+  );
+  const serviceFeeSummary = useMemo(
+    () => calculateStoreServiceFee(store, allStoreOrders),
+    [store, allStoreOrders]
   );
 
   const grossFoodSales = deliveredOrders.reduce((s, o) => s + o.subtotal, 0);
@@ -2012,7 +2102,7 @@ function MerchantSalesReportTab({
           {storeName} Sales Report
         </h3>
         <p className="text-xs text-[#4B6882]">
-          Completed deliveries automatically move here from Orders so your active queue stays clean.
+          Delivered &amp; cancelled order history.
         </p>
       </div>
 
@@ -2041,6 +2131,48 @@ function MerchantSalesReportTab({
           icon={<AlertTriangle className="w-4.5 h-4.5" />}
           accentClass="bg-red-500/15 text-red-600"
         />
+      </div>
+
+      {/* Admin Commission / Service Fee Card */}
+      <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-4 flex items-center justify-between gap-3">
+        <div className="flex items-start gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-700 flex items-center justify-center shrink-0">
+            <Coins className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-bold uppercase tracking-wide text-amber-900">
+              Service Fee
+            </p>
+            <p className="font-display text-2xl font-bold text-[#0F2438] leading-tight">
+              {formatPeso(serviceFeeSummary.unremittedAmount)}
+            </p>
+            <p className="text-[11px] text-amber-900/80 mt-0.5">
+              {serviceFeeSummary.rate > 0
+                ? `${serviceFeeSummary.unremittedOrderCount} × ${formatPeso(
+                    serviceFeeSummary.rate
+                  )}/order`
+                : 'No rate set yet.'}
+              {serviceFeeSummary.lastRemittedAt > 0
+                ? ` • Remitted ${new Date(
+                    serviceFeeSummary.lastRemittedAt
+                  ).toLocaleDateString('en-PH', {
+                    month: 'short',
+                    day: 'numeric',
+                    year: 'numeric',
+                  })}`
+                : ''}
+            </p>
+          </div>
+        </div>
+        <span
+          className={`px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 ${
+            serviceFeeSummary.unremittedAmount > 0
+              ? 'bg-amber-600 text-white'
+              : 'bg-emerald-600 text-white'
+          }`}
+        >
+          {serviceFeeSummary.unremittedAmount > 0 ? 'To Remit' : 'Settled'}
+        </span>
       </div>
 
       {/* Delivery Method Breakdown */}

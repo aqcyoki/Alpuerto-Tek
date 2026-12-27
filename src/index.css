@@ -35,12 +35,17 @@
   --color-slate-text: #4b6882;
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
 body {
   font-family: var(--font-sans);
   background-color: #f3f9ff;
   color: #0f2438;
   margin: 0;
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
 }
 
 h1, h2, h3, h4, .font-display {
@@ -49,6 +54,17 @@ h1, h2, h3, h4, .font-display {
 
 .font-hero {
   font-family: var(--font-hero);
+}
+
+.sticky-tab-bar {
+  position: sticky;
+  top: 4rem;
+  z-index: 20;
+  background-color: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid #bdddf4;
+  box-shadow: 0 2px 12px -6px rgba(15, 36, 56, 0.16);
 }
 
 .no-scrollbar {

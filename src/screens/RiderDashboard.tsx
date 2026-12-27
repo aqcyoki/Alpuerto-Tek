@@ -178,19 +178,20 @@ export function RiderDashboard({
       : displayRider.currentLng;
 
   return (
-    <div className="max-w-3xl mx-auto pb-24">
-      {!isAccountApproved && (
-        <div className="px-4 pt-3">
-          <PendingApprovalBanner
-            approvalStatus={approvalStatus}
-            roleLabel="Rider"
-            rejectionReason={rejectionReason}
-          />
-        </div>
-      )}
+    <div className="pb-24">
+      <div className="max-w-3xl mx-auto">
+        {!isAccountApproved && (
+          <div className="px-4 pt-3">
+            <PendingApprovalBanner
+              approvalStatus={approvalStatus}
+              roleLabel="Rider"
+              rejectionReason={rejectionReason}
+            />
+          </div>
+        )}
 
-      {/* Rider Status & KPI Card */}
-      <div className="px-4 pt-3">
+        {/* Rider Status & KPI Card */}
+        <div className="px-4 pt-3 pb-3">
         <div className="bg-white rounded-[18px] overflow-hidden border border-[#BDDDF4]/70 shadow-xs">
           <div className="h-[98px] w-full overflow-hidden">
             <DashboardBannerImage
@@ -272,13 +273,13 @@ export function RiderDashboard({
 
       {/* New Job Offer Alert when viewing another tab */}
       {selectedTab !== 1 && liveOfferedJobs.length > 0 && (
-        <div className="px-4 pt-3">
+        <div className="px-4 pb-3">
           <div className="bg-[#0284C7] text-white rounded-2xl p-3 flex items-center justify-between gap-2 shadow-xs">
             <div className="flex items-center gap-2 min-w-0">
               <BellRing className="w-4.5 h-4.5 shrink-0" />
               <p className="text-xs font-bold truncate">
-                {liveOfferedJobs.length} new delivery offer
-                {liveOfferedJobs.length === 1 ? '' : 's'} in Jobs tab!
+                {liveOfferedJobs.length} new job offer
+                {liveOfferedJobs.length === 1 ? '' : 's'}!
               </p>
             </div>
             <button
@@ -291,33 +292,54 @@ export function RiderDashboard({
           </div>
         </div>
       )}
-
-      {/* Tabs */}
-      <div className="mt-3 bg-white border-b border-[#BDDDF4] grid grid-cols-4">
-        {[
-          activeTrips.length > 1
-            ? `Active (${activeTrips.length})`
-            : 'Active Trip',
-          `Jobs (${liveOfferedJobs.length})`,
-          'History',
-          'Support',
-        ].map((label, idx) => (
-          <button
-            key={label}
-            type="button"
-            onClick={() => setSelectedTab(idx as 0 | 1 | 2 | 3)}
-            className={`py-3 text-xs sm:text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
-              selectedTab === idx
-                ? 'border-[#0284C7] text-[#0284C7]'
-                : 'border-transparent text-[#4B6882] hover:text-[#0F2438]'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
       </div>
 
-      <div className="p-4">
+      {/* Smooth Frosted Sticky Tabs */}
+      <div className="sticky-tab-bar">
+        <div className="max-w-3xl mx-auto px-1 sm:px-4 grid grid-cols-4">
+          {(
+            [
+              {
+                idx: 0 as const,
+                label: 'Active Trip',
+                badge: activeTrips.length,
+              },
+              { idx: 1 as const, label: 'Jobs', badge: liveOfferedJobs.length },
+              { idx: 2 as const, label: 'History', badge: 0 },
+              { idx: 3 as const, label: 'Support', badge: 0 },
+            ] as const
+          ).map((tab) => {
+            const isActive = selectedTab === tab.idx;
+            return (
+              <button
+                key={tab.label}
+                type="button"
+                onClick={() => setSelectedTab(tab.idx)}
+                className={`py-3 px-1.5 text-xs sm:text-sm font-semibold border-b-2 transition-all duration-200 inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
+                  isActive
+                    ? 'border-[#0284C7] text-[#0284C7] bg-[#E0F2FE]/45'
+                    : 'border-transparent text-[#4B6882] hover:text-[#0F2438] hover:bg-[#F3F9FF]'
+                }`}
+              >
+                <span className="truncate">{tab.label}</span>
+                {tab.badge > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none shrink-0 transition-colors ${
+                      isActive
+                        ? 'bg-[#0284C7] text-white'
+                        : 'bg-[#E0F2FE] text-[#0284C7]'
+                    }`}
+                  >
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="max-w-3xl mx-auto p-4">
         {selectedTab === 0 && (
           <div className="space-y-3">
 
@@ -610,8 +632,8 @@ function ActiveTripTab({
             </p>
             <p className="text-[11px] text-amber-900 mt-0.5">
               {activeTrip.status === OrderStatus.PREPARING
-                ? `Inihahanda na ni ${activeTrip.storeName} ang batch order. Naka-lock muna ang Picked Up at Complete & Mark Delivered hanggang i-mark ng merchant bilang Ready for Pickup.`
-                : `Hinihintay pa si ${activeTrip.storeName} na simulan at i-mark as Ready for Pickup ang batch order bago ma-pick up at ma-complete.`}
+                ? `Preparing — unlocks when Ready for Pickup.`
+                : `Waiting for Merchant Ready for Pickup.`}
             </p>
           </div>
         )}
@@ -889,7 +911,7 @@ function OfferedJobsTab({
             : 'No delivery offers assigned to you right now.'}
         </p>
         <p className="text-xs text-[#4B6882]">
-          Fair Dispatch: Orders are offered one rider at a time based on proximity to pickup &amp; rating — no grabbing (agawan).
+          Fair Dispatch: 1 rider at a time.
         </p>
       </div>
     );

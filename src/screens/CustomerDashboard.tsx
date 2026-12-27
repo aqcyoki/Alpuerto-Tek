@@ -1024,9 +1024,9 @@ export function CustomerDashboard({
   }
 
   return (
-    <div className="max-w-3xl mx-auto pb-24">
+    <div className="pb-24">
       {!isAccountApproved && (
-        <div className="px-4 pt-3">
+        <div className="max-w-3xl mx-auto px-4 pt-3">
           <PendingApprovalBanner
             approvalStatus={approvalStatus}
             roleLabel="Customer"
@@ -1035,47 +1035,65 @@ export function CustomerDashboard({
         </div>
       )}
 
-      {/* Readable Horizontal Tabs */}
-      <div className="bg-white border-b border-[#BDDDF4] flex items-center overflow-x-auto no-scrollbar sticky top-[61px] z-20">
-        {(
-          [
-            { idx: 0 as const, label: 'Explore', badge: 0 },
-            { idx: 1 as const, label: 'My Orders', badge: activeOrders.length },
-            {
-              idx: 2 as const,
-              label: 'Voucher',
-              badge: unusedVouchers.length,
-            },
-            { idx: 3 as const, label: 'Reviews', badge: toReviewOrders.length },
-            {
-              idx: 4 as const,
-              label: 'Cancelled Orders',
-              badge: cancelledOrders.length,
-            },
-            { idx: 5 as const, label: 'Support', badge: 0 },
-          ] as const
-        ).map((tab) => (
-          <button
-            key={tab.label}
-            type="button"
-            onClick={() => setSelectedTab(tab.idx)}
-            className={`shrink-0 py-3 px-3.5 text-xs sm:text-sm font-semibold border-b-2 transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
-              selectedTab === tab.idx
-                ? 'border-[#0284C7] text-[#0284C7]'
-                : 'border-transparent text-[#4B6882] hover:text-[#0F2438]'
-            }`}
-          >
-            <span>{tab.label}</span>
-            {tab.badge > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full bg-[#0284C7] text-white text-[10px] font-bold leading-none shrink-0">
-                {tab.badge}
-              </span>
-            )}
-          </button>
-        ))}
+      {/* Smooth Frosted Sticky Tabs */}
+      <div className="sticky-tab-bar">
+        <div className="max-w-3xl mx-auto px-2 sm:px-4 flex items-center overflow-x-auto no-scrollbar">
+          {(
+            [
+              { idx: 0 as const, label: 'Explore', badge: 0 },
+              { idx: 1 as const, label: 'My Orders', badge: activeOrders.length },
+              {
+                idx: 2 as const,
+                label: 'Voucher',
+                badge: unusedVouchers.length,
+              },
+              { idx: 3 as const, label: 'Reviews', badge: toReviewOrders.length },
+              {
+                idx: 4 as const,
+                label: 'Cancelled',
+                badge: cancelledOrders.length,
+              },
+              { idx: 5 as const, label: 'Support', badge: 0 },
+            ] as const
+          ).map((tab) => {
+            const isActive = selectedTab === tab.idx;
+            return (
+              <button
+                key={tab.label}
+                type="button"
+                onClick={(e) => {
+                  setSelectedTab(tab.idx);
+                  e.currentTarget.scrollIntoView({
+                    behavior: 'smooth',
+                    inline: 'center',
+                    block: 'nearest',
+                  });
+                }}
+                className={`shrink-0 py-3 px-3.5 text-xs sm:text-sm font-semibold border-b-2 transition-all duration-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  isActive
+                    ? 'border-[#0284C7] text-[#0284C7] bg-[#E0F2FE]/45'
+                    : 'border-transparent text-[#4B6882] hover:text-[#0F2438] hover:bg-[#F3F9FF]'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {tab.badge > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none shrink-0 transition-colors ${
+                      isActive
+                        ? 'bg-[#0284C7] text-white'
+                        : 'bg-[#E0F2FE] text-[#0284C7]'
+                    }`}
+                  >
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      <div className="p-4">
+      <div className="max-w-3xl mx-auto p-4">
         {selectedTab === 0 && (
           <div className="space-y-3.5">
             <div className="relative h-[145px] rounded-[22px] overflow-hidden shadow-xs">
@@ -1273,16 +1291,16 @@ export function CustomerDashboard({
                         <Clock className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
                         <div>
                           <p className="font-bold text-indigo-900">
-                            Pasabay / Batch Order — Pakihintay po muna
+                            Pasabay Batch Order
                           </p>
                           <p className="mt-0.5 text-[11px] leading-relaxed">
                             {!order.riderId
-                              ? 'Ang order na ito ay isang Batch Order (Pasabay). Hinihintay muna na tanggapin ng Rider ang batch route bago ito ihanda ng merchant at madaanan sabay ng iba.'
-                              : `Tinanggap na ni ${order.riderName || 'Rider'} ang iyong Batch Order${
+                              ? 'Waiting for Rider to accept batch.'
+                              : `Rider ${order.riderName || ''} accepted${
                                   order.batchRouteName
                                     ? ` (${order.batchRouteName})`
                                     : ''
-                                }. Pakihintay po habang inihahanda at dinadaanan ang ruta.`}
+                                }.`}
                           </p>
                         </div>
                       </div>
@@ -1306,8 +1324,8 @@ export function CustomerDashboard({
                           </p>
                           <p className="mt-0.5">
                             {callFailed
-                              ? `Hindi ka ma-contact ni ${order.storeName} sa numerong ${userProfile?.phone || order.customerPhone || 'mo'}. Panatilihing bukas ang cellphone upang maihanda ang order.`
-                              : `Inaccept na ni ${order.storeName} ang iyong order. Kailangan mong sagutin ang confirmation call sa ${userProfile?.phone || order.customerPhone || 'cellphone mo'} bago ito i-prepare (iwas fake booking).`}
+                              ? `Unreachable at ${userProfile?.phone || order.customerPhone || 'your number'}. Keep phone open.`
+                              : `Answer ${order.storeName}'s call (${userProfile?.phone || order.customerPhone || ''}) to confirm.`}
                           </p>
                         </div>
                       </div>
@@ -1432,7 +1450,7 @@ export function CustomerDashboard({
                 </div>
               </div>
               <p className="text-xs text-[#E0F2FE]">
-                Makakuha ng <strong>+0.05 pts</strong> sa bawat delivered order para ma-redeem sa Free Delivery Vouchers!
+                <strong>+0.05 pts</strong> per delivered order.
               </p>
 
               {/* Separate Referral Points & Code Section */}
@@ -1451,7 +1469,7 @@ export function CustomerDashboard({
                   </span>
                 </div>
                 <p className="text-[11px] text-[#E0F2FE]/95">
-                  Matatanggap lang ang <strong>+0.25 Referral Points</strong> kapag may bagong user na nag-register gamit ang referral code mo.
+                  <strong>+0.25 pts</strong> per referred signup.
                 </p>
                 <div className="bg-white/10 rounded-xl p-2.5 flex items-center justify-between gap-2">
                   <div className="min-w-0">
@@ -1507,7 +1525,7 @@ export function CustomerDashboard({
                   Buy Free Delivery Vouchers
                 </h3>
                 <p className="text-xs text-[#4B6882]">
-                  Gamitin ang naipon mong points para makabili ng single-use Free Delivery voucher sa specific category.
+                  Single-use Free Delivery vouchers.
                 </p>
               </div>
 
@@ -2312,6 +2330,20 @@ function CheckoutDialog({
   const [selectedVoucherId, setSelectedVoucherId] = useState<string>('');
   const [showMethodGuide, setShowMethodGuide] = useState(false);
 
+  const pasabayEnabled = pricingConfig.pasabayEnabled !== false;
+  const pasuyoEnabled = pricingConfig.pasuyoEnabled !== false;
+
+  useEffect(() => {
+    if (deliveryMethod === 'PASABAY' && !pasabayEnabled) {
+      setDeliveryMethod('PADALA');
+      if (deliveryWarningMethod === 'PASABAY') setDeliveryWarningMethod(null);
+    }
+    if (deliveryMethod === 'PASUYO' && !pasuyoEnabled) {
+      setDeliveryMethod('PADALA');
+      if (deliveryWarningMethod === 'PASUYO') setDeliveryWarningMethod(null);
+    }
+  }, [deliveryMethod, pasabayEnabled, pasuyoEnabled, deliveryWarningMethod]);
+
   const subtotal = cart.reduce((s, e) => s + e.product.price * e.quantity, 0);
   const cartCategories = Array.from(
     new Set(cart.map((c) => c.product.category).filter(Boolean))
@@ -2466,6 +2498,9 @@ function CheckoutDialog({
           </p>
           <div className="grid grid-cols-3 gap-2">
             {(['PADALA', 'PASABAY', 'PASUYO'] as DeliveryMethod[]).map((method) => {
+              const isDisabled =
+                (method === 'PASABAY' && !pasabayEnabled) ||
+                (method === 'PASUYO' && !pasuyoEnabled);
               const q = DingalanGeo.calculateDeliveryQuote({
                 method,
                 storeLat: store.storeLat,
@@ -2479,22 +2514,26 @@ function CheckoutDialog({
                 promoType: activePromo,
                 hasFreeDeliveryVoucher: Boolean(appliedVoucher),
               });
-              const active = deliveryMethod === method;
+              const active = deliveryMethod === method && !isDisabled;
               return (
                 <button
                   key={method}
                   type="button"
+                  disabled={isDisabled}
                   onClick={() => {
+                    if (isDisabled) return;
                     if (method === 'PASABAY' || method === 'PASUYO') {
                       setDeliveryWarningMethod(method);
                     } else {
                       setDeliveryMethod('PADALA');
                     }
                   }}
-                  className={`rounded-2xl p-2.5 text-left border transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[#E0F2FE] border-[#0284C7] text-[#082F49]'
-                      : 'bg-white border-[#BDDDF4] text-[#0F2438] hover:bg-[#F3F9FF]'
+                  className={`rounded-2xl p-2.5 text-left border transition-colors ${
+                    isDisabled
+                      ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed opacity-75'
+                      : active
+                      ? 'bg-[#E0F2FE] border-[#0284C7] text-[#082F49] cursor-pointer'
+                      : 'bg-white border-[#BDDDF4] text-[#0F2438] hover:bg-[#F3F9FF] cursor-pointer'
                   }`}
                 >
                   <p className="text-xs font-bold">
@@ -2504,11 +2543,13 @@ function CheckoutDialog({
                       ? 'Pasabay'
                       : 'Pasuyo'}
                   </p>
-                  <p className="text-[11px] font-bold text-[#0284C7]">
-                    {formatPeso(q.customerDeliveryFee)}
+                  <p className={`text-[11px] font-bold ${isDisabled ? 'text-slate-400' : 'text-[#0284C7]'}`}>
+                    {isDisabled ? 'OFF' : formatPeso(q.customerDeliveryFee)}
                   </p>
                   <p className="text-[10px] text-[#4B6882] leading-tight mt-0.5">
-                    {DELIVERY_METHOD_META[method].shortTag}
+                    {isDisabled
+                      ? 'Unavailable'
+                      : DELIVERY_METHOD_META[method].shortTag}
                   </p>
                 </button>
               );
@@ -2521,7 +2562,7 @@ function CheckoutDialog({
             <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-2.5 text-[11px] text-indigo-950 flex items-start gap-2">
               <Clock className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
               <p>
-                <strong>Paalala sa Pasabay / Batch Order:</strong> Pakihintay po muna dahil ilalagay ito sa Batch Order route at hihintayin munang tanggapin ng Rider bago ihanda ng merchant para sabay-sabay ang pickup.
+                <strong>Pasabay:</strong> Batch route — waits for Rider acceptance first.
               </p>
             </div>
           )}

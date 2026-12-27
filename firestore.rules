@@ -66,13 +66,16 @@ service cloud.firestore {
         return data.keys().hasAll(['defaultDeliveryFee', 'updatedAt']) &&
           data.keys().hasOnly([
             'defaultDeliveryFee', 'padalaExtraPercentPerKm', 'pasabayDiscountPercent',
-            'pasuyoBaseFee', 'pasuyoExtraPercentPerKm', 'barangayPins', 'storeCategories', 'updatedAt'
+            'pasuyoBaseFee', 'pasuyoExtraPercentPerKm', 'pasabayEnabled', 'pasuyoEnabled',
+            'barangayPins', 'storeCategories', 'updatedAt'
           ]) &&
           data.defaultDeliveryFee is number && data.defaultDeliveryFee >= 0 && data.defaultDeliveryFee <= 1000 &&
           (!('padalaExtraPercentPerKm' in data) || (data.padalaExtraPercentPerKm is number && data.padalaExtraPercentPerKm >= 0 && data.padalaExtraPercentPerKm <= 200)) &&
           (!('pasabayDiscountPercent' in data) || (data.pasabayDiscountPercent is number && data.pasabayDiscountPercent >= 0 && data.pasabayDiscountPercent <= 80)) &&
           (!('pasuyoBaseFee' in data) || (data.pasuyoBaseFee is number && data.pasuyoBaseFee >= 0 && data.pasuyoBaseFee <= 1000)) &&
           (!('pasuyoExtraPercentPerKm' in data) || (data.pasuyoExtraPercentPerKm is number && data.pasuyoExtraPercentPerKm >= 0 && data.pasuyoExtraPercentPerKm <= 200)) &&
+          (!('pasabayEnabled' in data) || data.pasabayEnabled is bool) &&
+          (!('pasuyoEnabled' in data) || data.pasuyoEnabled is bool) &&
           (!('barangayPins' in data) || (data.barangayPins is list && data.barangayPins.size() <= 50)) &&
           (!('storeCategories' in data) || (data.storeCategories is list && data.storeCategories.size() >= 1 && data.storeCategories.size() <= 30 && data.storeCategories[0] is string)) &&
           data.updatedAt is timestamp;
@@ -476,6 +479,7 @@ service cloud.firestore {
           data.keys().hasOnly([
             'id', 'ownerId', 'name', 'category', 'businessPermitNumber', 'menuCategories',
             'categoryPromos', 'description', 'barangay', 'prepTimeMins', 'deliveryFee',
+            'serviceFeePerOrder', 'serviceFeeRemittedAt',
             'storeLat', 'storeLng', 'openStatus', 'approved', 'ratingAvg', 'ratingCount',
             'createdAt', 'updatedAt'
           ]) &&
@@ -490,6 +494,8 @@ service cloud.firestore {
           data.barangay is string && data.barangay.size() <= 120 &&
           data.prepTimeMins is number && data.prepTimeMins >= 1 && data.prepTimeMins <= 240 &&
           data.deliveryFee is number && data.deliveryFee >= 0 && data.deliveryFee <= 1000 &&
+          (!('serviceFeePerOrder' in data) || (data.serviceFeePerOrder is number && data.serviceFeePerOrder >= 0 && data.serviceFeePerOrder <= 5000)) &&
+          (!('serviceFeeRemittedAt' in data) || (data.serviceFeeRemittedAt is number && data.serviceFeeRemittedAt >= 0)) &&
           data.storeLat is number &&
           data.storeLng is number &&
           data.openStatus is bool &&
@@ -526,7 +532,7 @@ service cloud.firestore {
           (
             isAdmin() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'approved', 'openStatus', 'deliveryFee', 'updatedAt'
+              'approved', 'openStatus', 'deliveryFee', 'serviceFeePerOrder', 'serviceFeeRemittedAt', 'updatedAt'
             ])
           ) ||
           (

@@ -133,6 +133,8 @@ export interface DeliveryPricingConfig {
   pasabayDiscountPercent: number; // % discount off Padala rate
   pasuyoBaseFee: number; // Pasuyo full fare (0 - 3.0km)
   pasuyoExtraPercentPerKm: number; // % of Pasuyo base per km > 3.0km
+  pasabayEnabled?: boolean; // Admin ON/OFF toggle for Pasabay
+  pasuyoEnabled?: boolean; // Admin ON/OFF toggle for Pasuyo
 }
 
 export const DEFAULT_DELIVERY_PRICING: DeliveryPricingConfig = {
@@ -141,6 +143,8 @@ export const DEFAULT_DELIVERY_PRICING: DeliveryPricingConfig = {
   pasabayDiscountPercent: 25,
   pasuyoBaseFee: 80,
   pasuyoExtraPercentPerKm: 25,
+  pasabayEnabled: true,
+  pasuyoEnabled: true,
 };
 
 export const DEFAULT_STORE_CATEGORIES: string[] = [
@@ -250,6 +254,8 @@ export interface Store {
   barangay: string;
   prepTimeMins: number;
   deliveryFee: number;
+  serviceFeePerOrder?: number;
+  serviceFeeRemittedAt?: number;
   storeLat: number;
   storeLng: number;
   openStatus: boolean;
@@ -470,4 +476,56 @@ export const DEFAULT_LIVE_APP_STATS: LiveAppStats = {
 
 export function formatPeso(amount: number): string {
   return `₱${amount.toFixed(2)}`;
+}
+
+export interface StoreServiceFeeSummary {
+  rate: number;
+  unremittedOrderCount: number;
+  unremittedAmount: number;
+  lastRemittedAt: number;
+  totalDeliveredCount: number;
+}
+
+/**
+ * Calculates a store's current unremitted Service Fee owed to Admin.
+ * Only DELIVERED orders completed after the store's last remittance timestamp count.
+ */
+export function calculateStoreServiceFee(
+  store: Pick<Store, 'id' | 'serviceFeePerOrder' | 'serviceFeeRemittedAt'> | null | undefined,
+  orders: Order[]
+): StoreServiceFeeSummary {
+  const rate =
+    store && typeof store.serviceFeePerOrder === 'number' && Number.isFinite(store.serviceFeePerOrder)
+      ? Math.max(0, store.serviceFeePerOrder)
+      : 0;
+  const lastRemittedAt =
+    store && typeof store.serviceFeeRemittedAt === 'number' && Number.isFinite(store.serviceFeeRemittedAt)
+      ? Math.max(0, store.serviceFeeRemittedAt)
+      : 0;
+
+  if (!store) {
+    return {
+      rate: 0,
+      unremittedOrderCount: 0,
+      unremittedAmount: 0,
+      lastRemittedAt: 0,
+      totalDeliveredCount: 0,
+    };
+  }
+
+  const deliveredForStore = orders.filter(
+    (o) => o.storeId === store.id && o.status === OrderStatus.DELIVERED
+  );
+  const unremittedCount = deliveredForStore.filter((o) => {
+    const completedMs = o.updatedAt || o.createdAt || 0;
+    return completedMs > lastRemittedAt;
+  }).length;
+
+  return {
+    rate,
+    unremittedOrderCount: unremittedCount,
+    unremittedAmount: unremittedCount * rate,
+    lastRemittedAt,
+    totalDeliveredCount: deliveredForStore.length,
+  };
 }
