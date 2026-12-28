@@ -57,8 +57,10 @@ import {
   UnregisteredAccountNoticeScreen,
 } from './screens/RegistrationLandingScreen';
 import { RiderDashboard } from './screens/RiderDashboard';
+import { purgeOrderDeliveryChat } from './components/OrderDeliveryChat';
 import { TicketChatboxOverlay } from './screens/SupportChatScreen';
 import {
+  AdminAuditLog,
   ApprovalStatus,
   BanRecord,
   BannerTargetKey,
@@ -394,6 +396,21 @@ function mapBanDoc(raw: Record<string, unknown>, id: string): BanRecord {
   };
 }
 
+function mapAdminLogDoc(
+  raw: Record<string, unknown>,
+  id: string
+): AdminAuditLog {
+  return {
+    id: String(raw.id || id),
+    adminUid: String(raw.adminUid || ''),
+    adminEmail: String(raw.adminEmail || ''),
+    action: String(raw.action || ''),
+    target: String(raw.target || ''),
+    details: String(raw.details || ''),
+    createdAt: tsToMs(raw.createdAt),
+  };
+}
+
 function mapTicketDoc(raw: Record<string, unknown>, id: string): SupportTicket {
   return {
     id: String(raw.id || id),
@@ -543,6 +560,7 @@ export function App() {
   const [userVouchers, setUserVouchers] = useState<UserVoucher[]>([]);
   const [reports, setReports] = useState<ConductReport[]>([]);
   const [bans, setBans] = useState<BanRecord[]>([]);
+  const [adminLogs, setAdminLogs] = useState<AdminAuditLog[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [activeTicketMessages, setActiveTicketMessages] = useState<
     SupportMessage[]
@@ -688,6 +706,7 @@ export function App() {
         setUserVouchers([]);
         setReports([]);
         setBans([]);
+        setAdminLogs([]);
         setTickets([]);
         setActiveTicketMessages([]);
         setClaimedReferralCode('');
@@ -888,6 +907,16 @@ export function App() {
           (snap) =>
             setTickets(snap.docs.map((d) => mapTicketDoc(d.data(), d.id))),
           (err) => captureSnapshotError(err, OperationType.LIST, 'tickets')
+        ),
+        onSnapshot(
+          query(
+            collection(db, 'adminLogs'),
+            orderBy('createdAt', 'desc'),
+            limit(100)
+          ),
+          (snap) =>
+            setAdminLogs(snap.docs.map((d) => mapAdminLogDoc(d.data(), d.id))),
+          (err) => captureSnapshotError(err, OperationType.LIST, 'adminLogs')
         )
       );
     } else if (currentRole === DashboardRole.CUSTOMER) {
@@ -2744,6 +2773,9 @@ export function App() {
     }
     const orderPath = `orders/${orderId}`;
     try {
+      if (targetOrder.riderId) {
+        await purgeOrderDeliveryChat(orderId);
+      }
       await updateDoc(doc(db, 'orders', orderId), {
         status: OrderStatus.CANCELLED,
         trackingNote: 'Cancelled by customer before merchant acceptance.',
@@ -2759,6 +2791,31 @@ export function App() {
         return;
       }
       handleFirestoreError(err, OperationType.UPDATE, orderPath);
+    }
+  };
+
+  const handleCustomerDeleteCancelledOrder = async (orderId: string) => {
+    if (!currentUser) return;
+    const targetOrder = orders.find((o) => o.id === orderId);
+    if (!targetOrder) return;
+    if (
+      targetOrder.customerId !== currentUser.userId ||
+      targetOrder.status !== OrderStatus.CANCELLED
+    ) {
+      showToast('Only your cancelled orders can be deleted.');
+      return;
+    }
+    const orderPath = `orders/${orderId}`;
+    try {
+      await deleteDoc(doc(db, 'orders', orderId));
+      showToast('Cancelled order deleted.');
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'permission-denied') {
+        showToast('Unable to delete this order.');
+        return;
+      }
+      handleFirestoreError(err, OperationType.DELETE, orderPath);
     }
   };
 
@@ -3528,6 +3585,9 @@ export function App() {
     }
 
     try {
+      if (newlyDelivered) {
+        await purgeOrderDeliveryChat(order.id);
+      }
       await updateDoc(doc(db, 'orders', order.id), orderUpdate);
     } catch (err) {
       let diag = '';
@@ -3628,6 +3688,22 @@ export function App() {
     }
   };
 
+  const recordAdminLog = (action: string, target: string, details = '') => {
+    if (!currentUser) return;
+    const logId = uid('log');
+    void setDoc(doc(db, 'adminLogs', logId), {
+      id: logId,
+      adminUid: currentUser.userId,
+      adminEmail: currentUser.email,
+      action: action.slice(0, 100),
+      target: target.slice(0, 160),
+      details: details.slice(0, 400),
+      createdAt: serverTimestamp(),
+    }).catch((err) => {
+      console.warn('Admin audit log skipped:', err);
+    });
+  };
+
   const handleAdminApproveUser = async (user: UserProfile) => {
     try {
       const batch = writeBatch(db);
@@ -3680,6 +3756,11 @@ export function App() {
         });
       }
       await batch.commit();
+      recordAdminLog(
+        'APPROVE_USER',
+        `${user.displayName} (${user.registeredRole})`,
+        user.email
+      );
       showToast(`${user.displayName} (${user.registeredRole}) approved!`);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `users/${user.userId}`);
@@ -3697,6 +3778,11 @@ export function App() {
         updatedAt: serverTimestamp(),
       });
       showToast(`${user.displayName} registration declined.`);
+      recordAdminLog(
+        'REJECT_USER',
+        `${user.displayName} (${user.registeredRole})`,
+        cleanReason
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${user.userId}`);
     }
@@ -3785,6 +3871,11 @@ export function App() {
         updatedAt: serverTimestamp(),
       });
       await batch.commit();
+      recordAdminLog(
+        'BAN_USER',
+        `${report.targetName} (${report.targetRole})`,
+        reasonText
+      );
       showToast('Approved! Email & cellphone banned in system.');
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `reports/${report.id}`);
@@ -3802,6 +3893,7 @@ export function App() {
         updatedAt: serverTimestamp(),
       });
       showToast('Report dismissed.');
+      recordAdminLog('DISMISS_REPORT', reportId, adminNote.trim() || 'Dismissed');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `reports/${reportId}`);
     }
@@ -3815,6 +3907,11 @@ export function App() {
         updatedAt: serverTimestamp(),
       });
       showToast(nextApproved ? 'Store approved' : 'Store suspended');
+      recordAdminLog(
+        nextApproved ? 'APPROVE_STORE' : 'SUSPEND_STORE',
+        store.name,
+        `storeId=${store.id}`
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `stores/${store.id}`);
     }
@@ -3964,6 +4061,8 @@ export function App() {
         updatedAt: serverTimestamp(),
       });
       showToast(`Service Fee per order set to ₱${cleanFee.toFixed(2)}.`);
+      const sName = stores.find((s) => s.id === storeId)?.name || storeId;
+      recordAdminLog('UPDATE_SERVICE_FEE', sName, `₱${cleanFee.toFixed(2)}/order`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `stores/${storeId}`);
     }
@@ -3975,6 +4074,8 @@ export function App() {
         serviceFeeRemittedAt: Date.now(),
         updatedAt: serverTimestamp(),
       });
+      const sName = stores.find((s) => s.id === storeId)?.name || storeId;
+      recordAdminLog('MARK_REMITTED', sName, 'Reset unremitted balance to ₱0.00');
       showToast('Store Service Fee marked as remitted (reset to ₱0.00).');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `stores/${storeId}`);
@@ -4003,6 +4104,11 @@ export function App() {
         `${method === 'PASABAY' ? 'Pasabay' : 'Pasuyo'} delivery turned ${
           enabled ? 'ON' : 'OFF'
         }.`
+      );
+      recordAdminLog(
+        'TOGGLE_DELIVERY_METHOD',
+        method,
+        enabled ? 'Turned ON' : 'Turned OFF'
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'config/app');
@@ -4353,6 +4459,7 @@ export function App() {
             allRiders={riders}
             reviews={reviews}
             allTickets={tickets}
+            adminLogs={adminLogs}
             onApproveUser={handleAdminApproveUser}
             onRejectUser={handleAdminRejectUser}
             onApproveBanReport={handleAdminApproveBanReport}
@@ -4474,6 +4581,7 @@ export function App() {
             onPlaceOrder={handlePlaceOrder}
             onReorderOrder={handleReorderCancelledOrder}
             onCancelOrder={handleCustomerCancelOrder}
+            onDeleteCancelledOrder={handleCustomerDeleteCancelledOrder}
             onFollowUpOrder={handleCustomerFollowUp}
             onSubmitReview={handleSubmitReview}
             onSkipReview={handleSkipReview}

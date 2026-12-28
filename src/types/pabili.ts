@@ -529,3 +529,39 @@ export function calculateStoreServiceFee(
     totalDeliveredCount: deliveredForStore.length,
   };
 }
+
+export interface AdminAuditLog {
+  id: string;
+  adminUid: string;
+  adminEmail: string;
+  action: string;
+  target: string;
+  details: string;
+  createdAt: number;
+}
+
+export function exportCsvFile(
+  filename: string,
+  headers: string[],
+  rows: (string | number | boolean | null | undefined)[][]
+): void {
+  const escapeCell = (raw: string | number | boolean | null | undefined): string => {
+    const str = String(raw ?? '');
+    const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+    return `"${neutralized.replace(/"/g, '""')}"`;
+  };
+  const csv = [
+    headers.map(escapeCell).join(','),
+    ...rows.map((r) => r.map(escapeCell).join(',')),
+  ].join('\r\n');
+  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+

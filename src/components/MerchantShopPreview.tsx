@@ -374,11 +374,11 @@ export function MerchantShopPreviewTab({
                     }`}
                   >
                     <div className="grid grid-cols-1 sm:grid-cols-12">
-                      <div className="sm:col-span-4 relative h-36 sm:h-auto min-h-[132px] bg-[#0A2540]">
+                      <div className="sm:col-span-4 relative aspect-square bg-white/95 flex items-center justify-center overflow-hidden">
                         <ProductThumbnail
                           imageData={hero.imageData}
                           alt={hero.name}
-                          className="w-full h-full object-cover rounded-none border-0 pointer-events-none"
+                          className="w-full h-full object-contain rounded-none border-0 bg-white pointer-events-none"
                         />
                         <span className="absolute top-2 left-2 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400 text-amber-950 shadow-sm">
                           TOP 1
@@ -467,11 +467,11 @@ export function MerchantShopPreviewTab({
                             : 'border-[#BDDDF4]'
                         }`}
                       >
-                        <div className="relative h-24 rounded-xl overflow-hidden bg-[#E0F2FE]/50">
+                        <div className="relative aspect-square rounded-xl overflow-hidden bg-[#F3F9FF]">
                           <ProductThumbnail
                             imageData={item.imageData}
                             alt={item.name}
-                            className="w-full h-full object-cover rounded-none border-0 pointer-events-none"
+                            className="w-full h-full object-contain rounded-none border-0 bg-[#F3F9FF] pointer-events-none"
                           />
                           <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-amber-400 text-amber-950 shadow-xs">
                             TOP {rank}
@@ -1009,11 +1009,11 @@ export function PackagePromoDialog({
                           : 'border-[#BDDDF4]/80'
                       }`}
                     >
-                      <div className="relative flex-1 min-h-0 w-full rounded-xl overflow-hidden bg-[#E0F2FE]/50 border border-[#BDDDF4]/50">
+                      <div className="relative flex-1 min-h-0 w-full rounded-xl overflow-hidden bg-[#F3F9FF] border border-[#BDDDF4]/50">
                         <ProductThumbnail
                           imageData={product.imageData}
                           alt={product.name}
-                          className="w-full h-full object-cover rounded-none border-0"
+                          className="w-full h-full object-contain rounded-none border-0 bg-[#F3F9FF]"
                         />
                         {qty > 0 && (
                           <span className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#0284C7] text-white shadow-xs">

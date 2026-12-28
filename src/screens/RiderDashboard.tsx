@@ -10,7 +10,9 @@ import {
   Crosshair,
   Layers,
   MapPin,
+  MessageCircle,
   Pencil,
+  PhoneCall,
   Tag,
 } from 'lucide-react';
 import {
@@ -20,6 +22,7 @@ import {
   ReportConductDialog,
   StatusBadge,
 } from '../components/CommonComponents';
+import { OrderDeliveryChatModal } from '../components/OrderDeliveryChat';
 import {
   DingalanMapPinPicker,
   LiveTrackingMapCard,
@@ -193,13 +196,23 @@ export function RiderDashboard({
         {/* Rider Status & KPI Card */}
         <div className="px-4 pt-3 pb-3">
         <div className="bg-white rounded-[18px] overflow-hidden border border-[#BDDDF4]/70 shadow-xs">
-          <div className="h-[98px] w-full overflow-hidden">
+          <div className="relative aspect-video w-full overflow-hidden bg-[#082F49]">
             <DashboardBannerImage
               imageData={bannerImageData}
               fallbackSrc="/assets/images/img_rider_banner.jpg"
               alt="Rider dashboard banner"
               className="w-full h-full object-cover"
             />
+            <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/45 via-black/15 to-transparent pointer-events-none" />
+            <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5">
+              <h2 className="font-display text-lg sm:text-2xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)] leading-tight truncate">
+                Ride safe,{' '}
+                {displayRider.riderName?.trim().split(/\s+/)[0] ||
+                  displayRider.riderName ||
+                  'Rider'}
+                !
+              </h2>
+            </div>
           </div>
           <div className="p-3.5 space-y-3">
             <div className="flex items-center justify-between gap-3">
@@ -515,6 +528,7 @@ function ActiveTripTab({
     activeTrip?.deliveryProofImage ?? ''
   );
   const [isProcessingProof, setIsProcessingProof] = useState(false);
+  const [showChatModal, setShowChatModal] = useState(false);
 
   if (!activeTrip) {
     return (
@@ -622,6 +636,44 @@ function ActiveTripTab({
           </p>
           <p className="text-[#4B6882]">Order: {activeTrip.itemsSummary}</p>
         </div>
+
+        {/* Quick Call & Ephemeral Chat (5 messages each) */}
+        <div className="grid grid-cols-2 gap-2">
+          {activeTrip.customerPhone ? (
+            <a
+              href={`tel:${activeTrip.customerPhone.replace(/[^0-9+]/g, '')}`}
+              className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+            >
+              <PhoneCall className="w-3.5 h-3.5" />
+              Call Customer
+            </a>
+          ) : (
+            <span className="py-2.5 px-3 rounded-xl bg-slate-100 text-slate-400 text-xs font-semibold inline-flex items-center justify-center gap-1.5">
+              <PhoneCall className="w-3.5 h-3.5" />
+              No Phone
+            </span>
+          )}
+          <button
+            type="button"
+            disabled={!isAccountApproved || !activeTrip.riderId}
+            onClick={() => setShowChatModal(true)}
+            className="py-2.5 px-3 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
+          >
+            <MessageCircle className="w-3.5 h-3.5" />
+            Chat Customer
+          </button>
+        </div>
+
+        {showChatModal && activeTrip.riderId && (
+          <OrderDeliveryChatModal
+            orderId={activeTrip.id}
+            counterpartName={activeTrip.customerName}
+            currentUserId={activeTrip.riderId}
+            currentUserName={activeTrip.riderName || 'Rider'}
+            senderRole="RIDER"
+            onClose={() => setShowChatModal(false)}
+          />
+        )}
 
         {isPasabayAwaitingMerchantReady && (
           <div className="bg-amber-50 border border-amber-300 rounded-xl p-2.5 text-xs text-amber-950">

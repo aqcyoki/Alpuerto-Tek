@@ -5,6 +5,7 @@ import {
   BellRing,
   CheckCircle2,
   Coins,
+  Download,
   FolderPlus,
   Headset,
   ImagePlus,
@@ -43,6 +44,7 @@ import {
   ApprovalStatus,
   calculateStoreServiceFee,
   CategoryDeliveryPromo,
+  exportCsvFile,
   formatPeso,
   Order,
   OrderStatus,
@@ -192,6 +194,8 @@ export function MerchantDashboard({
   const [replyingReview, setReplyingReview] = useState<Review | null>(null);
   const [followUpOrder, setFollowUpOrder] = useState<Order | null>(null);
   const [decliningOrder, setDecliningOrder] = useState<Order | null>(null);
+  const [confirmingContactOrder, setConfirmingContactOrder] =
+    useState<Order | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -344,20 +348,23 @@ export function MerchantDashboard({
         {/* Store Status Header */}
         <div className="px-4 pt-3 pb-3">
         <div className="bg-white rounded-[18px] overflow-hidden border border-[#BDDDF4]/70 shadow-xs">
-          <div className="h-[105px] w-full overflow-hidden">
+          <div className="relative aspect-video w-full overflow-hidden bg-[#082F49]">
             <DashboardBannerImage
               imageData={bannerImageData}
               fallbackSrc="/assets/images/img_merchant_banner.jpg"
               alt="Merchant dashboard banner"
               className="w-full h-full object-cover"
             />
+            <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/45 via-black/15 to-transparent pointer-events-none" />
+            <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5">
+              <h2 className="font-display text-lg sm:text-2xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)] leading-tight truncate">
+                {displayStore.name}
+              </h2>
+            </div>
           </div>
           <div className="p-3.5 flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-[#0F2438] truncate">
-                {displayStore.name}
-              </h2>
-              <p className="text-xs text-[#4B6882]">
+              <p className="text-xs sm:text-sm font-medium text-[#4B6882] truncate">
                 {displayStore.category} • {displayStore.barangay} •{' '}
                 {storeProducts.length} items
               </p>
@@ -786,9 +793,7 @@ export function MerchantDashboard({
                             <button
                               type="button"
                               disabled={!canOperateStore}
-                              onClick={() =>
-                                onConfirmOrderCallResult(order.id, true)
-                              }
+                              onClick={() => setConfirmingContactOrder(order)}
                               className="py-2.5 px-3 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
                             >
                               <CheckCircle2 className="w-4 h-4" />
@@ -1809,6 +1814,48 @@ export function MerchantDashboard({
         />
       )}
 
+      {/* Confirm Customer Contacted Modal */}
+      {confirmingContactOrder && (
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-xl space-y-4">
+            <div className="space-y-1">
+              <h3 className="font-display text-lg font-bold text-[#0F2438]">
+                Confirm Customer Contacted?
+              </h3>
+              <p className="text-xs text-[#4B6882]">
+                {confirmingContactOrder.customerName} •{' '}
+                {confirmingContactOrder.customerPhone || 'No phone number'}
+              </p>
+              <p className="text-xs text-[#0F2438] pt-1">
+                {confirmingContactOrder.deliveryMethod === 'PASABAY' &&
+                !confirmingContactOrder.riderId
+                  ? 'Order will wait for an assigned rider.'
+                  : 'Order will move to Preparing.'}
+              </p>
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button
+                type="button"
+                onClick={() => setConfirmingContactOrder(null)}
+                className="px-4 py-2 rounded-xl border border-[#BDDDF4] text-xs font-semibold text-[#0F2438] hover:bg-[#E6F3FD] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onConfirmOrderCallResult(confirmingContactOrder.id, true);
+                  setConfirmingContactOrder(null);
+                }}
+                className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-xs font-bold text-white cursor-pointer"
+              >
+                Confirm
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {deletingCategory && activeStore && (
         <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-md w-full p-5 shadow-xl space-y-3">
@@ -2096,14 +2143,54 @@ function MerchantSalesReportTab({
 
   return (
     <div className="space-y-4">
-      <div>
-        <h3 className="font-display text-lg font-bold text-[#0F2438] flex items-center gap-2">
-          <BarChart3 className="w-5 h-5 text-[#0284C7]" />
-          {storeName} Sales Report
-        </h3>
-        <p className="text-xs text-[#4B6882]">
-          Delivered &amp; cancelled order history.
-        </p>
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h3 className="font-display text-lg font-bold text-[#0F2438] flex items-center gap-2">
+            <BarChart3 className="w-5 h-5 text-[#0284C7]" />
+            {storeName} Sales Report
+          </h3>
+          <p className="text-xs text-[#4B6882]">
+            Delivered &amp; cancelled order history.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            const headers = [
+              'Date',
+              'Order ID',
+              'Status',
+              'Customer',
+              'Method',
+              'Payment',
+              'Items',
+              'Subtotal',
+              'Delivery Fee',
+              'Total',
+            ];
+            const rows = displayedHistory.map((o) => [
+              o.updatedAt ? new Date(o.updatedAt).toISOString() : '',
+              o.id,
+              o.status,
+              o.customerName,
+              o.deliveryMethod || 'PADALA',
+              o.paymentMethod,
+              o.itemsSummary,
+              o.subtotal.toFixed(2),
+              o.deliveryFee.toFixed(2),
+              o.totalAmount.toFixed(2),
+            ]);
+            exportCsvFile(
+              `${storeName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-sales-${new Date().toISOString().slice(0, 10)}.csv`,
+              headers,
+              rows
+            );
+          }}
+          className="px-3 py-1.5 rounded-xl bg-white border border-[#BDDDF4] hover:bg-[#E6F3FD] text-[#0284C7] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+        >
+          <Download className="w-3.5 h-3.5" />
+          Export CSV
+        </button>
       </div>
 
       <div className="grid grid-cols-2 gap-2.5">

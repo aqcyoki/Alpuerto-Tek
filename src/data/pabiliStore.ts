@@ -18,6 +18,7 @@ export const BOOTSTRAP_ADMIN_EMAIL = 'racocoon23@gmail.com';
 export const BOOTSTRAP_ADMIN_EMAILS = [
   'racocoon23@gmail.com',
   'ikoyalpuerto0@gmail.com',
+  'alpuertotek@gmail.com',
 ];
 
 export const RIDER_OFFER_TIMEOUT_MS = 60000;

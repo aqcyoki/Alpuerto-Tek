@@ -34,7 +34,8 @@ service cloud.firestore {
     function isBootstrapAdminEmail() {
       return isEmailVerified() && (
         request.auth.token.email == 'racocoon23@gmail.com' ||
-        request.auth.token.email == 'ikoyalpuerto0@gmail.com'
+        request.auth.token.email == 'ikoyalpuerto0@gmail.com' ||
+        request.auth.token.email == 'alpuertotek@gmail.com'
       );
     }
 
@@ -463,6 +464,8 @@ service cloud.firestore {
         incoming().used == true &&
         isValidId(incoming().usedOrderId) &&
         existsAfter(/databases/$(database)/documents/orders/$(incoming().usedOrderId)) &&
+        getAfter(/databases/$(database)/documents/orders/$(incoming().usedOrderId)).data.customerId == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/orders/$(incoming().usedOrderId)).data.voucherId == voucherId &&
         incoming().diff(existing()).affectedKeys().hasOnly(['used', 'usedOrderId', 'updatedAt']);
 
       allow delete: if isAdmin() && isValidId(voucherId);
@@ -702,8 +705,18 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'riderName', 'vehicleType', 'plateOrTag', 'barangay',
               'baseLat', 'baseLng', 'online', 'currentLat', 'currentLng',
-              'completedDeliveries', 'totalEarnings', 'updatedAt'
+              'updatedAt'
             ])
+          ) ||
+          (
+            isOwner(userId) &&
+            isApprovedUser() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'completedDeliveries', 'totalEarnings', 'currentLat', 'currentLng', 'updatedAt'
+            ]) &&
+            incoming().completedDeliveries == existing().completedDeliveries + 1 &&
+            incoming().totalEarnings >= existing().totalEarnings &&
+            incoming().totalEarnings <= existing().totalEarnings + 2000
           )
         );
     }
@@ -817,6 +830,17 @@ service cloud.firestore {
         incoming().reviewed == false &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
+        incoming().totalAmount >= incoming().subtotal + incoming().deliveryFee - 0.05 &&
+        incoming().totalAmount <= incoming().subtotal + incoming().deliveryFee + 0.05 &&
+        (
+          !('voucherId' in incoming()) ||
+          incoming().voucherId == '' ||
+          (
+            exists(/databases/$(database)/documents/userVouchers/$(incoming().voucherId)) &&
+            get(/databases/$(database)/documents/userVouchers/$(incoming().voucherId)).data.userId == request.auth.uid &&
+            get(/databases/$(database)/documents/userVouchers/$(incoming().voucherId)).data.used == false
+          )
+        ) &&
         isApprovedUser() &&
         isOrderStoreValid(incoming().storeId, incoming().storeOwnerId);
 
@@ -983,7 +1007,69 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isAdmin() && isValidId(orderId);
+      allow delete: if isValidId(orderId) && (
+        isAdmin() ||
+        (isSignedIn() && existing().customerId == request.auth.uid && existing().status == 'CANCELLED')
+      );
+
+      // Ephemeral Delivery Chat (Max 5 messages each: r1..r5 Rider, c1..c5 Customer)
+      match /deliveryChat/{slotId} {
+        function isRiderSlot(id) {
+          return id in ['r1', 'r2', 'r3', 'r4', 'r5'];
+        }
+        function isCustomerSlot(id) {
+          return id in ['c1', 'c2', 'c3', 'c4', 'c5'];
+        }
+        function parentOrder() {
+          return get(/databases/$(database)/documents/orders/$(orderId)).data;
+        }
+        function isValidChatMessage(data) {
+          return data.keys().hasAll([
+              'id', 'senderId', 'senderName', 'senderRole', 'text', 'createdAt'
+            ]) &&
+            data.keys().hasOnly([
+              'id', 'senderId', 'senderName', 'senderRole', 'text', 'createdAt'
+            ]) &&
+            data.id == slotId &&
+            data.senderId == request.auth.uid &&
+            data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120 &&
+            data.senderRole in ['RIDER', 'CUSTOMER'] &&
+            data.text is string && data.text.size() >= 1 && data.text.size() <= 300 &&
+            data.createdAt is timestamp;
+        }
+
+        allow get, list: if isValidId(orderId) &&
+          isSignedIn() &&
+          (
+            isAdmin() ||
+            (
+              !(parentOrder().status in ['DELIVERED', 'CANCELLED']) &&
+              (parentOrder().customerId == request.auth.uid || parentOrder().riderId == request.auth.uid)
+            )
+          );
+
+        allow create: if isSignedIn() &&
+          isEmailVerified() &&
+          isValidId(orderId) &&
+          exists(/databases/$(database)/documents/orders/$(orderId)) &&
+          !(parentOrder().status in ['DELIVERED', 'CANCELLED']) &&
+          parentOrder().riderId != '' &&
+          isValidChatMessage(incoming()) &&
+          incoming().createdAt == request.time &&
+          (
+            (isRiderSlot(slotId) && incoming().senderRole == 'RIDER' && parentOrder().riderId == request.auth.uid) ||
+            (isCustomerSlot(slotId) && incoming().senderRole == 'CUSTOMER' && parentOrder().customerId == request.auth.uid)
+          );
+
+        allow delete: if isValidId(orderId) && (
+          isAdmin() ||
+          (isSignedIn() && (
+            parentOrder().riderId == request.auth.uid ||
+            parentOrder().customerId == request.auth.uid ||
+            parentOrder().storeOwnerId == request.auth.uid
+          ))
+        );
+      }
     }
 
     // Store & Rider Reviews
@@ -1105,7 +1191,12 @@ service cloud.firestore {
         incoming().adminNote == '' &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        exists(/databases/$(database)/documents/orders/$(incoming().orderId));
+        exists(/databases/$(database)/documents/orders/$(incoming().orderId)) &&
+        (
+          get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.customerId == request.auth.uid ||
+          get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.storeOwnerId == request.auth.uid ||
+          get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.riderId == request.auth.uid
+        );
 
       allow update: if isAdmin() &&
         isValidId(reportId) &&
@@ -1263,6 +1354,35 @@ service cloud.firestore {
 
         allow delete: if isAdmin() && isValidId(ticketId) && isValidId(messageId);
       }
+    }
+
+    // Append-Only Admin Audit Log
+    match /adminLogs/{logId} {
+      function isValidAdminLog(data) {
+        return data.keys().hasAll([
+            'id', 'adminUid', 'adminEmail', 'action', 'target', 'details', 'createdAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'adminUid', 'adminEmail', 'action', 'target', 'details', 'createdAt'
+          ]) &&
+          isValidId(data.id) &&
+          isValidId(data.adminUid) &&
+          data.adminEmail is string && data.adminEmail.size() >= 3 && data.adminEmail.size() <= 160 &&
+          data.action is string && data.action.size() >= 1 && data.action.size() <= 100 &&
+          data.target is string && data.target.size() <= 160 &&
+          data.details is string && data.details.size() <= 400 &&
+          data.createdAt is timestamp;
+      }
+
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(logId) &&
+        isValidAdminLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().adminUid == request.auth.uid &&
+        incoming().adminEmail == request.auth.token.email &&
+        incoming().createdAt == request.time;
     }
   }
 }

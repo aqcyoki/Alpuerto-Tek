@@ -254,25 +254,25 @@ export function AuthScreen({
     <div className="min-h-screen bg-gradient-to-b from-[#F3F9FF] to-[#E6F3FD] py-5 px-4">
       <div className="max-w-[660px] mx-auto space-y-4">
         {/* Hero Banner (Admin customizable) */}
-        <div className="relative w-full h-[200px] rounded-3xl overflow-hidden shadow-sm border border-[#BDDDF4]/80 bg-[#082F49]">
+        <div className="relative w-full aspect-video rounded-3xl overflow-hidden shadow-sm border border-[#BDDDF4]/80 bg-[#082F49]">
           <DashboardBannerImage
             imageData={landingBannerImageData}
             fallbackSrc="/assets/images/img_pabili_hero.jpg"
             alt="Pabili Po local town street food delivery"
             className="w-full h-full object-cover"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#0A2540]/35 to-[#0A2540]/90" />
-          <div className="absolute bottom-0 left-0 right-0 p-4 sm:p-5 flex items-center gap-3.5">
+          <div className="absolute inset-x-0 bottom-0 h-3/5 bg-gradient-to-t from-black/65 via-black/30 to-transparent pointer-events-none" />
+          <div className="absolute bottom-0 left-0 right-0 px-4 sm:px-5 pb-2.5 sm:pb-3 pt-4 flex items-end gap-3">
             <img
               src="/assets/aistudio/Podkova_3ce4c640.png"
               alt="Pabili Po logo"
-              className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-white p-0.5 object-contain shadow-md shrink-0"
+              className="w-13 h-13 sm:w-15 sm:h-15 rounded-full bg-white p-0.5 object-contain shadow-md shrink-0"
             />
-            <div className="min-w-0">
-              <h1 className="font-hero text-[clamp(2rem,5.5vw,2.85rem)] font-extrabold tracking-[-0.02em] leading-none text-white drop-shadow-xs whitespace-nowrap">
+            <div className="min-w-0 pb-0.5">
+              <h1 className="font-hero text-[clamp(2rem,5.5vw,2.85rem)] font-extrabold tracking-[-0.02em] leading-none text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.5)] whitespace-nowrap">
                 Pabili <span className="text-[#7DD3FC]">po!</span>
               </h1>
-              <p className="text-xs text-[#E0F2FE] mt-1.5 leading-snug">
+              <p className="text-xs text-[#E0F2FE] mt-0.5 leading-snug drop-shadow-[0_1px_4px_rgba(0,0,0,0.55)]">
                 Suporta sa tindahan, sideline sa rider, sarap sa bawat bahay.
               </p>
             </div>

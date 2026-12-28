@@ -130,7 +130,7 @@ export function ProductThumbnail({
       <img
         src={imageData}
         alt={alt}
-        className={`${className} rounded-[14px] object-cover bg-[#E0F2FE] shrink-0`}
+        className={`${className} rounded-[14px] object-contain bg-[#F3F9FF] shrink-0`}
       />
     );
   }

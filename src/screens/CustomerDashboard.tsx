@@ -11,6 +11,7 @@ import {
   Gift,
   Info,
   MapPin,
+  MessageCircle,
   Minus,
   Package,
   PhoneCall,
@@ -21,6 +22,7 @@ import {
   Star,
   Store as StoreIcon,
   Ticket,
+  Trash2,
   UtensilsCrossed,
   XCircle,
 } from 'lucide-react';
@@ -34,6 +36,7 @@ import {
   StatusBadge,
 } from '../components/CommonComponents';
 import { LiveTrackingMapCard } from '../components/DingalanMapComponents';
+import { OrderDeliveryChatModal } from '../components/OrderDeliveryChat';
 import { DingalanGeo } from '../geo/dingalanGeo';
 import {
   ApprovalStatus,
@@ -85,6 +88,7 @@ export function CustomerDashboard({
   onPlaceOrder,
   onReorderOrder,
   onCancelOrder,
+  onDeleteCancelledOrder,
   onFollowUpOrder,
   onSubmitReview,
   onSkipReview,
@@ -128,6 +132,7 @@ export function CustomerDashboard({
   }) => void;
   onReorderOrder: (order: Order) => boolean;
   onCancelOrder: (orderId: string) => void;
+  onDeleteCancelledOrder: (orderId: string) => void;
   onFollowUpOrder: (
     orderId: string,
     target: 'MERCHANT' | 'RIDER',
@@ -170,6 +175,10 @@ export function CustomerDashboard({
     targetUid: string;
     role: DashboardRole;
   } | null>(null);
+  const [cancellingOrder, setCancellingOrder] = useState<Order | null>(null);
+  const [deletingCancelledOrder, setDeletingCancelledOrder] =
+    useState<Order | null>(null);
+  const [chatOrder, setChatOrder] = useState<Order | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -378,11 +387,11 @@ export function CustomerDashboard({
                   {/* TOP 1 Hero Spotlight Card */}
                   <div className="bg-gradient-to-br from-[#082F49] via-[#0C4A6E] to-[#0284C7] rounded-3xl overflow-hidden shadow-sm border border-[#7DD3FC]/40 text-white">
                     <div className="grid grid-cols-1 sm:grid-cols-12">
-                      <div className="sm:col-span-5 relative h-44 sm:h-auto min-h-[168px] bg-[#0A2540]">
+                      <div className="sm:col-span-5 relative aspect-square bg-white/95 flex items-center justify-center overflow-hidden">
                         <ProductThumbnail
                           imageData={heroItem.imageData}
                           alt={heroItem.name}
-                          className="w-full h-full object-cover rounded-none border-0"
+                          className="w-full h-full object-contain rounded-none border-0 bg-white"
                         />
                         <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
                           <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400 text-amber-950 shadow-sm inline-flex items-center gap-1">
@@ -501,11 +510,11 @@ export function CustomerDashboard({
                             key={item.id}
                             className="bg-white rounded-2xl p-2.5 border border-[#BDDDF4] shadow-xs flex flex-col justify-between gap-2"
                           >
-                            <div className="relative h-24 w-full rounded-xl overflow-hidden bg-[#E0F2FE]/50">
+                            <div className="relative aspect-square w-full rounded-xl overflow-hidden bg-[#F3F9FF]">
                               <ProductThumbnail
                                 imageData={item.imageData}
                                 alt={item.name}
-                                className="w-full h-full object-cover rounded-none border-0"
+                                className="w-full h-full object-contain rounded-none border-0 bg-[#F3F9FF]"
                               />
                               <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-amber-400 text-amber-950 shadow-xs">
                                 TOP {rank}
@@ -609,11 +618,11 @@ export function CustomerDashboard({
                         key={item.id}
                         className="bg-white rounded-2xl p-2.5 border border-emerald-200 shadow-xs flex flex-col justify-between gap-2"
                       >
-                        <div className="relative h-24 w-full rounded-xl overflow-hidden bg-emerald-50">
+                        <div className="relative aspect-square w-full rounded-xl overflow-hidden bg-[#F3F9FF]">
                           <ProductThumbnail
                             imageData={item.imageData}
                             alt={item.name}
-                            className="w-full h-full object-cover rounded-none border-0"
+                            className="w-full h-full object-contain rounded-none border-0 bg-[#F3F9FF]"
                           />
                           <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-600 text-white">
                             PROMO
@@ -833,11 +842,11 @@ export function CustomerDashboard({
                         key={product.id}
                         className="bg-white rounded-[18px] p-2.5 sm:p-3 border border-[#BDDDF4]/80 shadow-xs aspect-square flex flex-col justify-between gap-2 overflow-hidden"
                       >
-                        <div className="relative flex-1 min-h-0 w-full rounded-xl overflow-hidden bg-[#E0F2FE]/50 border border-[#BDDDF4]/50">
+                        <div className="relative flex-1 min-h-0 w-full rounded-xl overflow-hidden bg-[#F3F9FF] border border-[#BDDDF4]/50">
                           <ProductThumbnail
                             imageData={product.imageData}
                             alt={product.name}
-                            className="w-full h-full object-cover rounded-none border-0"
+                            className="w-full h-full object-contain rounded-none border-0 bg-[#F3F9FF]"
                           />
                           <div className="absolute top-1.5 left-1.5 flex flex-col gap-1 items-start">
                             {product.isPackagePromo && (
@@ -1096,21 +1105,21 @@ export function CustomerDashboard({
       <div className="max-w-3xl mx-auto p-4">
         {selectedTab === 0 && (
           <div className="space-y-3.5">
-            <div className="relative h-[145px] rounded-[22px] overflow-hidden shadow-xs">
+            <div className="relative w-full aspect-video rounded-[22px] overflow-hidden shadow-xs bg-[#082F49]">
               <DashboardBannerImage
                 imageData={bannerImageData}
                 fallbackSrc="/assets/images/img_food_platter.jpg"
                 alt="Customer dashboard banner"
                 className="w-full h-full object-cover"
               />
-              <div className="absolute inset-0 bg-gradient-to-r from-[#0A2540]/85 to-[#0A2540]/20" />
-              <div className="absolute inset-y-0 left-0 flex flex-col justify-center p-4 max-w-[82%]">
-                <h2 className="font-display text-xl font-bold text-white">
-                  Kain na, Ka-Bayan!
+              <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/45 via-black/15 to-transparent pointer-events-none" />
+              <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5">
+                <h2 className="font-display text-lg sm:text-2xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)] leading-tight">
+                  Anong cravings mo,{' '}
+                  {userProfile?.displayName?.trim().split(/\s+/)[0] ||
+                    'Ka-Bayan'}
+                  ?
                 </h2>
-                <p className="text-xs text-[#E0F2FE] mt-1">
-                  Order directly from local eateries with live town rider tracking.
-                </p>
               </div>
             </div>
 
@@ -1365,6 +1374,21 @@ export function CustomerDashboard({
                       <LiveTrackingMapCard order={order} embedded={true} />
                     </div>
 
+                    {/* Ephemeral Chat with Assigned Rider (5 messages each) */}
+                    {order.riderId &&
+                      order.status !== OrderStatus.DELIVERED &&
+                      order.status !== OrderStatus.CANCELLED && (
+                        <button
+                          type="button"
+                          disabled={!isAccountApproved}
+                          onClick={() => setChatOrder(order)}
+                          className="w-full py-2 px-3 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          Chat Rider ({order.riderName || 'Assigned Rider'})
+                        </button>
+                      )}
+
                     {/* Follow-up & Cancel Actions */}
                     {followUpRole && (
                       <div className="pt-1 space-y-1.5">
@@ -1409,7 +1433,7 @@ export function CustomerDashboard({
                       <button
                         type="button"
                         disabled={!isAccountApproved}
-                        onClick={() => onCancelOrder(order.id)}
+                        onClick={() => setCancellingOrder(order)}
                         className="w-full py-2 rounded-xl border border-[#BDDDF4] text-sm font-semibold text-[#0F2438] hover:bg-[#E6F3FD] disabled:opacity-40 cursor-pointer"
                       >
                         Cancel Order
@@ -1966,19 +1990,30 @@ export function CustomerDashboard({
                         {order.trackingNote}
                       </p>
                     )}
-                    <button
-                      type="button"
-                      disabled={!isAccountApproved}
-                      onClick={() => {
-                        if (onReorderOrder(order)) {
-                          setShowCheckoutDialog(true);
-                        }
-                      }}
-                      className="w-full py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
-                    >
-                      <RotateCcw className="w-4 h-4" />
-                      Reorder Items
-                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={!isAccountApproved}
+                        onClick={() => {
+                          if (onReorderOrder(order)) {
+                            setShowCheckoutDialog(true);
+                          }
+                        }}
+                        className="flex-1 py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                      >
+                        <RotateCcw className="w-4 h-4" />
+                        Reorder Items
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingCancelledOrder(order)}
+                        className="px-3.5 py-2.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        aria-label="Delete cancelled order"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        Delete
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -2110,6 +2145,89 @@ export function CustomerDashboard({
             );
             setReportTarget(null);
           }}
+        />
+      )}
+
+      {/* Confirm Cancel Order Modal */}
+      {cancellingOrder && (
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-xl space-y-4">
+            <div className="space-y-1">
+              <h3 className="font-display text-lg font-bold text-[#0F2438]">
+                Cancel Order?
+              </h3>
+              <p className="text-xs text-[#4B6882]">
+                {cancellingOrder.storeName} • {formatPeso(cancellingOrder.totalAmount)}
+              </p>
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button
+                type="button"
+                onClick={() => setCancellingOrder(null)}
+                className="px-4 py-2 rounded-xl border border-[#BDDDF4] text-xs font-semibold text-[#0F2438] hover:bg-[#E6F3FD] cursor-pointer"
+              >
+                Keep Order
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onCancelOrder(cancellingOrder.id);
+                  setCancellingOrder(null);
+                }}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-xs font-bold text-white cursor-pointer"
+              >
+                Yes, Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete Cancelled Order Modal */}
+      {deletingCancelledOrder && (
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-xl space-y-4">
+            <div className="space-y-1">
+              <h3 className="font-display text-lg font-bold text-[#0F2438]">
+                Delete Cancelled Order?
+              </h3>
+              <p className="text-xs text-[#4B6882]">
+                {deletingCancelledOrder.storeName} •{' '}
+                {formatPeso(deletingCancelledOrder.totalAmount)}
+              </p>
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button
+                type="button"
+                onClick={() => setDeletingCancelledOrder(null)}
+                className="px-4 py-2 rounded-xl border border-[#BDDDF4] text-xs font-semibold text-[#0F2438] hover:bg-[#E6F3FD] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteCancelledOrder(deletingCancelledOrder.id);
+                  setDeletingCancelledOrder(null);
+                }}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-xs font-bold text-white cursor-pointer"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Ephemeral Delivery Chat Modal */}
+      {chatOrder && userProfile && (
+        <OrderDeliveryChatModal
+          orderId={chatOrder.id}
+          counterpartName={chatOrder.riderName || 'Rider'}
+          currentUserId={userProfile.userId}
+          currentUserName={userProfile.displayName || 'Customer'}
+          senderRole="CUSTOMER"
+          onClose={() => setChatOrder(null)}
         />
       )}
     </div>

@@ -6,9 +6,11 @@ import {
   CheckCircle2,
   ClipboardList,
   Coins,
+  Download,
   FileCheck2,
   Gift,
   Headset,
+  History,
   Image as ImageIcon,
   ImagePlus,
   Mail,
@@ -42,6 +44,7 @@ import {
 } from '../data/pabiliStore';
 import { DingalanBarangay, DingalanGeo } from '../geo/dingalanGeo';
 import {
+  AdminAuditLog,
   ApprovalStatus,
   BanRecord,
   BannerTargetKey,
@@ -50,6 +53,7 @@ import {
   DashboardRole,
   DEFAULT_STORE_CATEGORIES,
   DeliveryPricingConfig,
+  exportCsvFile,
   formatPeso,
   Order,
   OrderStatus,
@@ -83,6 +87,7 @@ export function AdminDashboard({
   allRiders,
   reviews,
   allTickets,
+  adminLogs = [],
   onApproveUser,
   onRejectUser,
   onApproveBanReport,
@@ -118,6 +123,7 @@ export function AdminDashboard({
   allRiders: RiderProfile[];
   reviews: Review[];
   allTickets: SupportTicket[];
+  adminLogs?: AdminAuditLog[];
   onApproveUser: (user: UserProfile) => void;
   onRejectUser: (user: UserProfile, reason: string) => void;
   onApproveBanReport: (
@@ -265,6 +271,13 @@ export function AdminDashboard({
       icon: Headset,
       badgeCount: openTicketsCount,
       highlightBadge: openTicketsCount > 0,
+    },
+    {
+      index: 11,
+      title: 'Audit Log',
+      icon: History,
+      badgeCount: adminLogs.length > 0 ? adminLogs.length : null,
+      highlightBadge: false,
     },
   ];
 
@@ -503,6 +516,8 @@ export function AdminDashboard({
               onSaveBarangayPins={onUpdateBarangayPins}
             />
           )}
+
+          {selectedTab === 11 && <AdminAuditLogTab logs={adminLogs} />}
         </div>
       </div>
     </div>
@@ -560,7 +575,7 @@ function AdminOverviewTab({
 
   return (
     <div className="space-y-3.5">
-      <div className="relative h-[135px] rounded-[22px] overflow-hidden shadow-xs">
+      <div className="relative w-full aspect-video rounded-[22px] overflow-hidden shadow-xs bg-[#082F49]">
         <DashboardBannerImage
           imageData={adminBannerData}
           fallbackSrc="/assets/images/img_pabili_hero.jpg"
@@ -948,8 +963,16 @@ function AdminDisplayBannersTab({
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadingKey(targetKey);
-    const encoded = await encodeImageFileToDataUrl(file, 720, 0.78);
-    if (encoded) onUpdateBanner(targetKey, encoded);
+    let encoded = await encodeImageFileToDataUrl(file, 1200, 0.78);
+    if (encoded && encoded.length > 480000) {
+      encoded = await encodeImageFileToDataUrl(file, 1200, 0.62);
+    }
+    if (encoded && encoded.length > 480000) {
+      encoded = await encodeImageFileToDataUrl(file, 1000, 0.55);
+    }
+    if (encoded && encoded.length <= 490000) {
+      onUpdateBanner(targetKey, encoded);
+    }
     setUploadingKey(null);
     e.target.value = '';
   };
@@ -961,7 +984,7 @@ function AdminDisplayBannersTab({
           Customize Landing &amp; Dashboard Display Pictures
         </h3>
         <p className="text-xs text-[#4B6882]">
-          Choose a new display picture for the Landing/Log In page or any dashboard.
+          Recommended size: 1200×675px (16:9).
         </p>
       </div>
 
@@ -993,7 +1016,7 @@ function AdminDisplayBannersTab({
                 </span>
               </div>
 
-              <div className="h-[130px] rounded-2xl overflow-hidden">
+              <div className="w-full aspect-video rounded-2xl overflow-hidden bg-[#082F49]">
                 <DashboardBannerImage
                   imageData={customData}
                   fallbackSrc={cfg.fallbackSrc}
@@ -1633,6 +1656,53 @@ function AdminStoresTab({
             </span>
           ))}
         </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-bold text-[#0F2438]">
+          Stores ({stores.length})
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            const headers = [
+              'Store Name',
+              'Category',
+              'Barangay',
+              'Status',
+              'Total Delivered',
+              'Unremitted Orders',
+              'Service Fee / Order',
+              'Service Fee Balance',
+              'Last Remitted',
+            ];
+            const rows = stores.map((store) => {
+              const s = calculateStoreServiceFee(store, orders);
+              return [
+                store.name,
+                store.category,
+                store.barangay,
+                store.approved ? 'Approved' : 'Suspended',
+                s.totalDeliveredCount,
+                s.unremittedOrderCount,
+                s.rate.toFixed(2),
+                s.unremittedAmount.toFixed(2),
+                s.lastRemittedAt > 0
+                  ? new Date(s.lastRemittedAt).toISOString()
+                  : '',
+              ];
+            });
+            exportCsvFile(
+              `pabilipo-stores-service-fee-${new Date().toISOString().slice(0, 10)}.csv`,
+              headers,
+              rows
+            );
+          }}
+          className="px-3 py-1.5 rounded-xl bg-white border border-[#BDDDF4] hover:bg-[#E6F3FD] text-[#0284C7] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <Download className="w-3.5 h-3.5" />
+          Export CSV
+        </button>
       </div>
 
       <div className="space-y-2.5">
@@ -2570,3 +2640,80 @@ function AdminReviewsTab({ reviews }: { reviews: Review[] }) {
     </div>
   );
 }
+
+function AdminAuditLogTab({ logs }: { logs: AdminAuditLog[] }) {
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <h3 className="font-display text-lg font-bold text-[#0F2438]">
+            Admin Audit Log ({logs.length})
+          </h3>
+          <p className="text-xs text-[#4B6882]">
+            Append-only record of admin actions.
+          </p>
+        </div>
+        {logs.length > 0 && (
+          <button
+            type="button"
+            onClick={() =>
+              exportCsvFile(
+                `pabilipo-admin-audit-log-${new Date().toISOString().slice(0, 10)}.csv`,
+                ['Time', 'Admin Email', 'Action', 'Target', 'Details'],
+                logs.map((l) => [
+                  l.createdAt ? new Date(l.createdAt).toISOString() : '',
+                  l.adminEmail,
+                  l.action,
+                  l.target,
+                  l.details,
+                ])
+              )
+            }
+            className="px-3 py-1.5 rounded-xl bg-white border border-[#BDDDF4] hover:bg-[#E6F3FD] text-[#0284C7] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export CSV
+          </button>
+        )}
+      </div>
+
+      {logs.length === 0 ? (
+        <div className="bg-white rounded-2xl p-6 text-center border border-[#BDDDF4]/70 text-xs text-[#4B6882]">
+          No admin activity recorded yet.
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {logs.map((log) => (
+            <div
+              key={log.id}
+              className="bg-white rounded-2xl p-3.5 border border-[#BDDDF4]/70 shadow-xs space-y-1"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="px-2 py-0.5 rounded-full bg-[#E0F2FE] text-[#0284C7] text-[10px] font-bold">
+                  {log.action}
+                </span>
+                <span className="text-[11px] text-[#4B6882]">
+                  {log.createdAt
+                    ? new Date(log.createdAt).toLocaleString('en-PH', {
+                        month: 'short',
+                        day: 'numeric',
+                        year: 'numeric',
+                        hour: 'numeric',
+                        minute: '2-digit',
+                      })
+                    : ''}
+                </span>
+              </div>
+              <p className="text-xs font-bold text-[#0F2438]">{log.target}</p>
+              <p className="text-[11px] text-[#4B6882]">
+                by <strong className="text-[#0F2438]">{log.adminEmail}</strong>
+                {log.details ? ` • ${log.details}` : ''}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
