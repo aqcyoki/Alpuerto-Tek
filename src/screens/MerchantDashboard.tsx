@@ -43,7 +43,6 @@ import { DingalanBarangay } from '../geo/dingalanGeo';
 import {
   ApprovalStatus,
   calculateStoreServiceFee,
-  CategoryDeliveryPromo,
   exportCsvFile,
   formatPeso,
   Order,
@@ -84,7 +83,6 @@ export function MerchantDashboard({
   onToggleStoreOpen,
   onAddCategory,
   onDeleteCategory,
-  onSetCategoryPromo,
   onCreateProduct,
   onUpdateProduct,
   onSaveProductOrder,
@@ -116,11 +114,6 @@ export function MerchantDashboard({
   onToggleStoreOpen: (store: Store) => void;
   onAddCategory: (storeId: string, categoryName: string) => void;
   onDeleteCategory: (storeId: string, categoryName: string) => void;
-  onSetCategoryPromo: (
-    storeId: string,
-    categoryName: string,
-    promo: CategoryDeliveryPromo
-  ) => void;
   onCreateProduct: (
     store: Store,
     name: string,
@@ -300,12 +293,6 @@ export function MerchantDashboard({
     setShowAddCategoryForm(false);
   };
 
-  const getPromoLabel = (promo?: CategoryDeliveryPromo) => {
-    if (promo === 'FREE') return 'Free Delivery';
-    if (promo === 'HALF') return '50% Off Del.';
-    return '';
-  };
-
   return (
     <div className="pb-24">
       <div className="max-w-3xl mx-auto">
@@ -355,9 +342,9 @@ export function MerchantDashboard({
               alt="Merchant dashboard banner"
               className="w-full h-full object-cover"
             />
-            <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/45 via-black/15 to-transparent pointer-events-none" />
-            <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5">
-              <h2 className="font-display text-lg sm:text-2xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)] leading-tight truncate">
+            <div className="absolute inset-x-0 bottom-0 h-3/5 bg-gradient-to-t from-black/65 via-black/30 to-transparent pointer-events-none" />
+            <div className="absolute inset-x-0 bottom-0 px-4 sm:px-5 pb-3 sm:pb-4 pt-4">
+              <h2 className="font-hero text-[clamp(1.75rem,5vw,2.65rem)] font-extrabold tracking-[-0.02em] leading-tight text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.5)] truncate">
                 {displayStore.name}
               </h2>
             </div>
@@ -1401,8 +1388,6 @@ export function MerchantDashboard({
                     (p) => p.category === cat
                   ).length;
                   const isActive = activeCatTab === cat;
-                  const promo = displayStore.categoryPromos?.[cat] ?? 'NONE';
-                  const promoBadge = getPromoLabel(promo);
                   return (
                     <div
                       key={cat}
@@ -1420,17 +1405,6 @@ export function MerchantDashboard({
                         <span>
                           {cat} ({count})
                         </span>
-                        {promoBadge && (
-                          <span
-                            className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold ${
-                              isActive
-                                ? 'bg-white text-[#0284C7]'
-                                : 'bg-emerald-100 text-emerald-800'
-                            }`}
-                          >
-                            {promoBadge}
-                          </span>
-                        )}
                       </button>
                       {canOperateStore && activeStore && (
                         <button
@@ -1451,56 +1425,6 @@ export function MerchantDashboard({
                   );
                 })}
               </div>
-
-              {/* Per-Category Delivery Promo Control */}
-              {activeCatTab !== 'All' && activeStore && canOperateStore && (
-                <div className="bg-[#F3F9FF] rounded-xl p-3 border border-[#BDDDF4] space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <Tag className="w-3.5 h-3.5 text-[#0284C7]" />
-                      <p className="text-xs font-bold text-[#0F2438]">
-                        Delivery Promo for &ldquo;{activeCatTab}&rdquo;
-                      </p>
-                    </div>
-                    <span className="text-[10px] text-[#4B6882]">
-                      Rider collects store&apos;s share
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(
-                      [
-                        { id: 'NONE', label: 'Standard Fee' },
-                        { id: 'HALF', label: '50% Off Delivery' },
-                        { id: 'FREE', label: 'Free Delivery' },
-                      ] as const
-                    ).map((opt) => {
-                      const currentPromo =
-                        displayStore.categoryPromos?.[activeCatTab] ?? 'NONE';
-                      const selected = currentPromo === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() =>
-                            onSetCategoryPromo(
-                              activeStore.id,
-                              activeCatTab,
-                              opt.id
-                            )
-                          }
-                          className={`py-1.5 px-2 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
-                            selected
-                              ? 'bg-[#0284C7] text-white border-[#0284C7]'
-                              : 'bg-white text-[#4B6882] border-[#BDDDF4] hover:bg-[#E0F2FE]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
             </div>
 
             {canOperateStore && activeStore && (

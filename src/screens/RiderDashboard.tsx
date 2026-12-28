@@ -203,14 +203,16 @@ export function RiderDashboard({
               alt="Rider dashboard banner"
               className="w-full h-full object-cover"
             />
-            <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/45 via-black/15 to-transparent pointer-events-none" />
-            <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5">
-              <h2 className="font-display text-lg sm:text-2xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)] leading-tight truncate">
+            <div className="absolute inset-x-0 bottom-0 h-3/5 bg-gradient-to-t from-black/65 via-black/30 to-transparent pointer-events-none" />
+            <div className="absolute inset-x-0 bottom-0 px-4 sm:px-5 pb-3 sm:pb-4 pt-4">
+              <h2 className="font-hero text-[clamp(1.7rem,5vw,2.6rem)] font-extrabold tracking-[-0.02em] leading-tight text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.5)] truncate">
                 Ride safe,{' '}
-                {displayRider.riderName?.trim().split(/\s+/)[0] ||
-                  displayRider.riderName ||
-                  'Rider'}
-                !
+                <span className="text-[#7DD3FC]">
+                  {displayRider.riderName?.trim().split(/\s+/)[0] ||
+                    displayRider.riderName ||
+                    'Rider'}
+                  !
+                </span>
               </h2>
             </div>
           </div>
@@ -554,7 +556,10 @@ function ActiveTripTab({
   }
 
   const merchantSubsidy = activeTrip.merchantDeliverySubsidy ?? 0;
-  const totalRiderDeliveryFee = activeTrip.deliveryFee + merchantSubsidy;
+  const voucherDiscount = activeTrip.voucherDiscount ?? 0;
+  const hasVoucher = Boolean(activeTrip.voucherId || voucherDiscount > 0);
+  const totalRiderDeliveryFee =
+    activeTrip.deliveryFee + merchantSubsidy + voucherDiscount;
   const isPasabayAwaitingMerchantReady =
     activeTrip.deliveryMethod === 'PASABAY' &&
     (activeTrip.status === OrderStatus.PLACED ||
@@ -690,6 +695,23 @@ function ActiveTripTab({
           </div>
         )}
 
+        {/* Customer Voucher Notice — Claim Delivery Fee from Admin */}
+        {hasVoucher && (
+          <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs text-amber-950 space-y-0.5">
+            <p className="font-bold flex items-center gap-1.5">
+              <Tag className="w-4 h-4 text-amber-700 shrink-0" />
+              Voucher Order — Claim from Admin:{' '}
+              <span className="text-sm">
+                {voucherDiscount > 0 ? formatPeso(voucherDiscount) : 'Delivery Fee'}
+              </span>
+            </p>
+            <p className="text-[11px] text-amber-900">
+              Customer used a Free Delivery Voucher. Collect only the food total
+              from the customer and claim the delivery fee from Admin.
+            </p>
+          </div>
+        )}
+
         {/* Merchant Category Promo Share Notice */}
         {merchantSubsidy > 0 && (
           <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-950 space-y-0.5">
@@ -699,10 +721,8 @@ function ActiveTripTab({
               <span className="text-sm">{formatPeso(merchantSubsidy)}</span>
             </p>
             <p className="text-[11px] text-emerald-800">
-              Merchant enabled a category delivery promo (Free/50% Off). Singilin kay{' '}
-              <strong>{activeTrip.storeName}</strong> ang{' '}
-              <strong>{formatPeso(merchantSubsidy)}</strong>. Total Rider Fee mo:{' '}
-              <strong>{formatPeso(totalRiderDeliveryFee)}</strong>.
+              Store promo share: <strong>{formatPeso(merchantSubsidy)}</strong>.
+              Total Rider Fee: <strong>{formatPeso(totalRiderDeliveryFee)}</strong>.
             </p>
           </div>
         )}
@@ -1001,12 +1021,23 @@ function OfferedJobsTab({
             ? Math.max(0, Math.ceil((leadJob.offerExpiresAt - nowMs) / 1000))
             : 25;
           const totalBatchRiderFee = entry.batchJobs.reduce(
-            (sum, j) => sum + j.deliveryFee + (j.merchantDeliverySubsidy ?? 0),
+            (sum, j) =>
+              sum +
+              j.deliveryFee +
+              (j.merchantDeliverySubsidy ?? 0) +
+              (j.voucherDiscount ?? 0),
             0
           );
           const totalMerchantSubsidy = entry.batchJobs.reduce(
             (sum, j) => sum + (j.merchantDeliverySubsidy ?? 0),
             0
+          );
+          const totalVoucherDiscount = entry.batchJobs.reduce(
+            (sum, j) => sum + (j.voucherDiscount ?? 0),
+            0
+          );
+          const batchHasVoucher = entry.batchJobs.some(
+            (j) => Boolean(j.voucherId || (j.voucherDiscount ?? 0) > 0)
           );
           const isMatchingPasabayBatch =
             Boolean(leadJob.batchGroupKey) &&
@@ -1078,13 +1109,38 @@ function OfferedJobsTab({
                         #{idx + 1}: {stop.customerName}
                       </p>
                       <span className="font-bold text-[#0284C7] shrink-0">
-                        +{formatPeso(stop.deliveryFee + (stop.merchantDeliverySubsidy ?? 0))}
+                        +
+                        {formatPeso(
+                          stop.deliveryFee +
+                            (stop.merchantDeliverySubsidy ?? 0) +
+                            (stop.voucherDiscount ?? 0)
+                        )}
                       </span>
                     </div>
                     <p className="text-[#4B6882] truncate">{stop.deliveryAddress}</p>
                     <p className="text-[#0F2438] line-clamp-1">{stop.itemsSummary}</p>
+                    {(stop.voucherId || (stop.voucherDiscount ?? 0) > 0) && (
+                      <p className="text-[10px] font-bold text-amber-800">
+                        Voucher: Claim{' '}
+                        {(stop.voucherDiscount ?? 0) > 0
+                          ? formatPeso(stop.voucherDiscount ?? 0)
+                          : 'DF'}{' '}
+                        from Admin
+                      </p>
+                    )}
                   </div>
                 ))}
+                {batchHasVoucher && (
+                  <div className="bg-amber-50 border border-amber-300 rounded-lg px-2 py-1 text-[10px] text-amber-950 font-semibold">
+                    Voucher Order — Claim{' '}
+                    <strong>
+                      {totalVoucherDiscount > 0
+                        ? formatPeso(totalVoucherDiscount)
+                        : 'DF'}
+                    </strong>{' '}
+                    from Admin
+                  </div>
+                )}
                 {totalMerchantSubsidy > 0 && (
                   <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-1 text-[10px] text-emerald-900">
                     Store Promo Share: <strong>{formatPeso(totalMerchantSubsidy)}</strong>
@@ -1138,7 +1194,9 @@ function OfferedJobsTab({
           ? Math.max(0, Math.ceil((job.offerExpiresAt - nowMs) / 1000))
           : 25;
         const merchantSubsidy = job.merchantDeliverySubsidy ?? 0;
-        const riderTotalFee = job.deliveryFee + merchantSubsidy;
+        const voucherDiscount = job.voucherDiscount ?? 0;
+        const hasVoucher = Boolean(job.voucherId || voucherDiscount > 0);
+        const riderTotalFee = job.deliveryFee + merchantSubsidy + voucherDiscount;
         const isMatchingPasabayBatch =
           job.deliveryMethod === 'PASABAY' &&
           Boolean(job.batchGroupKey) &&
@@ -1216,6 +1274,21 @@ function OfferedJobsTab({
                   {job.itemsSummary}
                 </p>
               </div>
+
+              {hasVoucher && (
+                <div className="bg-amber-50 border border-amber-300 rounded-lg px-2 py-1.5 text-[10px] text-amber-950 flex items-center gap-1 font-semibold">
+                  <Tag className="w-3 h-3 text-amber-700 shrink-0" />
+                  <span>
+                    Voucher Order — Claim{' '}
+                    <strong>
+                      {voucherDiscount > 0
+                        ? formatPeso(voucherDiscount)
+                        : 'DF'}
+                    </strong>{' '}
+                    from Admin
+                  </span>
+                </div>
+              )}
 
               {merchantSubsidy > 0 && (
                 <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-1 text-[10px] text-emerald-900">

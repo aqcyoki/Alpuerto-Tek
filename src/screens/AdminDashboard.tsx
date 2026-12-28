@@ -582,12 +582,12 @@ function AdminOverviewTab({
           alt="Admin dashboard display picture"
           className="w-full h-full object-cover"
         />
-        <div className="absolute inset-0 bg-gradient-to-b from-[#0A2540]/25 to-[#0A2540]/85" />
-        <div className="absolute bottom-0 left-0 right-0 p-4">
-          <h3 className="font-display text-xl font-bold text-white">
-            Pabili Po • Dingalan Admin
+        <div className="absolute inset-x-0 bottom-0 h-3/5 bg-gradient-to-t from-black/65 via-black/30 to-transparent pointer-events-none" />
+        <div className="absolute bottom-0 left-0 right-0 px-4 sm:px-5 pb-3 sm:pb-4 pt-4">
+          <h3 className="font-hero text-[clamp(1.7rem,5vw,2.6rem)] font-extrabold tracking-[-0.02em] leading-tight text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.5)]">
+            Pabili Po <span className="text-[#7DD3FC]">Admin</span>
           </h3>
-          <p className="text-xs text-[#E0F2FE]">
+          <p className="text-xs text-[#E0F2FE] mt-0.5 drop-shadow-[0_1px_4px_rgba(0,0,0,0.55)]">
             Manage routes, pricing, stores, riders &amp; reports.
           </p>
         </div>

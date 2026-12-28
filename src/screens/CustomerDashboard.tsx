@@ -1112,13 +1112,15 @@ export function CustomerDashboard({
                 alt="Customer dashboard banner"
                 className="w-full h-full object-cover"
               />
-              <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/45 via-black/15 to-transparent pointer-events-none" />
-              <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5">
-                <h2 className="font-display text-lg sm:text-2xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)] leading-tight">
+              <div className="absolute inset-x-0 bottom-0 h-3/5 bg-gradient-to-t from-black/65 via-black/30 to-transparent pointer-events-none" />
+              <div className="absolute inset-x-0 bottom-0 px-4 sm:px-5 pb-3 sm:pb-4 pt-4">
+                <h2 className="font-hero text-[clamp(1.65rem,4.8vw,2.55rem)] font-extrabold tracking-[-0.02em] leading-tight text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.5)]">
                   Anong cravings mo,{' '}
-                  {userProfile?.displayName?.trim().split(/\s+/)[0] ||
-                    'Ka-Bayan'}
-                  ?
+                  <span className="text-[#7DD3FC]">
+                    {userProfile?.displayName?.trim().split(/\s+/)[0] ||
+                      'Ka-Bayan'}
+                    ?
+                  </span>
                 </h2>
               </div>
             </div>

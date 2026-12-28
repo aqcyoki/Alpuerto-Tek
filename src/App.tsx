@@ -2987,33 +2987,6 @@ export function App() {
     }
   };
 
-  const handleSetCategoryPromo = async (
-    storeId: string,
-    categoryName: string,
-    promo: CategoryDeliveryPromo
-  ) => {
-    if (!requireApprovedForAction()) return;
-    if (isMerchantStoreSuspended(storeId)) return;
-    const store = stores.find((s) => s.id === storeId);
-    if (!store) return;
-    const nextPromos = { ...(store.categoryPromos ?? {}), [categoryName]: promo };
-    try {
-      await updateDoc(doc(db, 'stores', storeId), {
-        categoryPromos: nextPromos,
-        updatedAt: serverTimestamp(),
-      });
-      showToast(
-        promo === 'FREE'
-          ? `"${categoryName}" set to Free Delivery!`
-          : promo === 'HALF'
-          ? `"${categoryName}" set to 50% Off Delivery!`
-          : `"${categoryName}" delivery promo cleared.`
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `stores/${storeId}`);
-    }
-  };
-
   const handleMerchantFollowUpRider = async (orderId: string, note: string) => {
     if (!requireApprovedForAction()) return;
     if (isMerchantStoreSuspended()) return;
@@ -3566,10 +3539,12 @@ export function App() {
     const newlyDelivered = newStatus === OrderStatus.DELIVERED;
     const rawFee = Number(order.deliveryFee);
     const rawSubsidy = Number(order.merchantDeliverySubsidy);
+    const rawVoucherDiscount = Number(order.voucherDiscount);
     const riderDeliveryEarning = Math.max(
       0,
       (Number.isFinite(rawFee) ? rawFee : 0) +
-        (Number.isFinite(rawSubsidy) ? rawSubsidy : 0)
+        (Number.isFinite(rawSubsidy) ? rawSubsidy : 0) +
+        (Number.isFinite(rawVoucherDiscount) ? rawVoucherDiscount : 0)
     );
 
     const orderUpdate: Record<string, unknown> = {
@@ -4507,7 +4482,6 @@ export function App() {
             onToggleStoreOpen={handleToggleStoreOpen}
             onAddCategory={handleAddStoreCategory}
             onDeleteCategory={handleDeleteStoreCategory}
-            onSetCategoryPromo={handleSetCategoryPromo}
             onCreateProduct={handleCreateProduct}
             onUpdateProduct={handleUpdateProduct}
             onSaveProductOrder={handleSaveProductOrder}
