@@ -9,6 +9,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   increment,
   limit,
   onSnapshot,
@@ -593,7 +594,7 @@ export function App() {
   const [fatalError, setFatalError] = useState<Error | null>(null);
 
   const prevOrdersMapRef = useRef<
-    Map<string, { status: OrderStatus; offeredRiderId: string }>
+    Map<string, { status: OrderStatus; offeredRiderId: string; riderId: string }>
   >(new Map());
   const notifPrimedForUidRef = useRef<string | null>(null);
   const lastUnassignedDispatchRef = useRef<Map<string, number>>(new Map());
@@ -959,7 +960,7 @@ export function App() {
           query(
             collection(db, 'orders'),
             where('customerId', '==', currentUid),
-            limit(100)
+            limit(200)
           ),
           (snap) =>
             setOrders(
@@ -1066,7 +1067,7 @@ export function App() {
           query(
             collection(db, 'orders'),
             where('storeOwnerId', '==', currentUid),
-            limit(100)
+            limit(200)
           ),
           (snap) =>
             setOrders(
@@ -1181,12 +1182,10 @@ export function App() {
             .filter(
               (o) =>
                 !o.riderId &&
-                (o.status === OrderStatus.PREPARING ||
-                  o.status === OrderStatus.READY_FOR_PICKUP ||
-                  (o.deliveryMethod === 'PASABAY' &&
-                    Boolean(o.pasabayBatchStaged) &&
-                    (o.status === OrderStatus.PLACED ||
-                      o.status === OrderStatus.ACCEPTED_CALL_PENDING)))
+                (o.status === OrderStatus.PLACED ||
+                  o.status === OrderStatus.ACCEPTED_CALL_PENDING ||
+                  o.status === OrderStatus.PREPARING ||
+                  o.status === OrderStatus.READY_FOR_PICKUP)
             )
             .sort((a, b) => b.createdAt - a.createdAt)
         );
@@ -1471,7 +1470,7 @@ export function App() {
                 offeredRiderId: '',
                 offerExpiresAt: 0,
                 declinedRiderIds: nextExcluded,
-                trackingNote: 'Searching for available rider in Dingalan...',
+                trackingNote: 'Waiting for Active Rider',
                 updatedAt: serverTimestamp(),
               });
             });
@@ -1543,12 +1542,11 @@ export function App() {
 
       const isDispatchableOrder = (o: Order) =>
         !o.riderId &&
-        (o.status === OrderStatus.PREPARING ||
-          o.status === OrderStatus.READY_FOR_PICKUP ||
-          (o.deliveryMethod === 'PASABAY' &&
-            Boolean(o.pasabayBatchStaged) &&
-            (o.status === OrderStatus.PLACED ||
-              o.status === OrderStatus.ACCEPTED_CALL_PENDING)));
+        (o.status === OrderStatus.PLACED ||
+          o.status === OrderStatus.ACCEPTED_CALL_PENDING ||
+          o.status === OrderStatus.PREPARING ||
+          o.status === OrderStatus.READY_FOR_PICKUP) &&
+        (o.deliveryMethod !== 'PASABAY' || Boolean(o.pasabayBatchStaged));
 
       const needsRotation = orders.filter((o) => {
         if (o.storeOwnerId !== currentUid || !isDispatchableOrder(o)) {
@@ -1567,7 +1565,21 @@ export function App() {
             : ord.id;
         if (handledBatchKeys.has(dedupeKey)) continue;
         handledBatchKeys.add(dedupeKey);
-        void offerOrderToNextRider(ord, [ord.offeredRiderId!], true);
+        const declinedSet = new Set([
+          ...(ord.declinedRiderIds ?? []),
+          ...(ord.offeredRiderId ? [ord.offeredRiderId] : []),
+        ]);
+        const everyoneDeclined =
+          onlineRiderIds.size > 0 &&
+          Array.from(onlineRiderIds).every((id) => declinedSet.has(id));
+        if (everyoneDeclined) {
+          lastUnassignedDispatchRef.current.set(dedupeKey, nowMs);
+        }
+        void offerOrderToNextRider(
+          ord,
+          [ord.offeredRiderId!],
+          !everyoneDeclined
+        );
       }
 
       if (onlineRiderIds.size > 0) {
@@ -1583,8 +1595,13 @@ export function App() {
               ? `batch:${ord.batchGroupKey}`
               : ord.id;
           if (handledBatchKeys.has(dedupeKey)) continue;
+          const declinedSet = new Set(ord.declinedRiderIds ?? []);
+          const everyoneDeclined = Array.from(onlineRiderIds).every((id) =>
+            declinedSet.has(id)
+          );
+          const cooldownMs = everyoneDeclined ? 60000 : 3000;
           const lastTry = lastUnassignedDispatchRef.current.get(dedupeKey) ?? 0;
-          if (nowMs - lastTry >= 3000) {
+          if (nowMs - lastTry >= cooldownMs) {
             handledBatchKeys.add(dedupeKey);
             lastUnassignedDispatchRef.current.set(dedupeKey, nowMs);
             void offerOrderToNextRider(ord, [], true);
@@ -1674,12 +1691,13 @@ export function App() {
     if (notifPrimedForUidRef.current !== currentUid) {
       const initialMap = new Map<
         string,
-        { status: OrderStatus; offeredRiderId: string }
+        { status: OrderStatus; offeredRiderId: string; riderId: string }
       >();
       watchedList.forEach((o) =>
         initialMap.set(o.id, {
           status: o.status,
           offeredRiderId: o.offeredRiderId || '',
+          riderId: o.riderId || '',
         })
       );
       prevOrdersMapRef.current = initialMap;
@@ -1690,24 +1708,33 @@ export function App() {
     const prevMap = prevOrdersMapRef.current;
     const nextMap = new Map<
       string,
-      { status: OrderStatus; offeredRiderId: string }
+      { status: OrderStatus; offeredRiderId: string; riderId: string }
     >();
 
     for (const order of watchedList) {
       const currOffered = order.offeredRiderId || '';
+      const currRiderId = order.riderId || '';
       nextMap.set(order.id, {
         status: order.status,
         offeredRiderId: currOffered,
+        riderId: currRiderId,
       });
       const prev = prevMap.get(order.id);
 
       // 1. MERCHANT notifications
-      if (currentRole === DashboardRole.MERCHANT && !prev) {
-        if (order.status === OrderStatus.PLACED) {
+      if (currentRole === DashboardRole.MERCHANT) {
+        if (!prev && order.status === OrderStatus.PLACED) {
           void sendDeviceNotification({
             title: 'Bagong Order sa Pabili Po!',
-            body: `${order.customerName} ordered ${order.itemsSummary} (${order.deliveryMethod || 'PADALA'}).`,
+            body: `${order.customerName} ordered ${order.itemsSummary} (${order.deliveryMethod || 'PADALA'}). Naghihintay ng Rider confirmation.`,
             tag: `merch_new_${order.id}`,
+            onFallbackToast: showToast,
+          });
+        } else if (prev && !prev.riderId && currRiderId) {
+          void sendDeviceNotification({
+            title: 'Rider Confirmed Order!',
+            body: `${order.riderName || 'Rider'} confirmed order ni ${order.customerName}. Pwede mo nang i-accept at ihanda.`,
+            tag: `merch_rider_${order.id}`,
             onFallbackToast: showToast,
           });
         }
@@ -1715,6 +1742,14 @@ export function App() {
 
       // 2. CUSTOMER notifications (NEVER on PICKED_UP or DELIVERED)
       if (currentRole === DashboardRole.CUSTOMER && prev) {
+        if (!prev.riderId && currRiderId) {
+          void sendDeviceNotification({
+            title: 'Rider Confirmed Your Order!',
+            body: `${order.riderName || 'Your rider'} confirmed delivery. Hintayin ang tawag ng ${order.storeName}.`,
+            tag: `cust_rider_${order.id}`,
+            onFallbackToast: showToast,
+          });
+        }
         if (prev.status !== order.status) {
           if (order.status === OrderStatus.ACCEPTED_CALL_PENDING) {
             void sendDeviceNotification({
@@ -1764,10 +1799,12 @@ export function App() {
 
         if (newlyOfferedToMe) {
           const totalFee =
-            order.deliveryFee + (order.merchantDeliverySubsidy ?? 0);
+            order.deliveryFee +
+            (order.merchantDeliverySubsidy ?? 0) +
+            (order.voucherDiscount ?? 0);
           void sendDeviceNotification({
             title: `Delivery Offer: ${order.storeName}`,
-            body: `${order.deliveryMethod || 'PADALA'} to ${order.deliveryAddress} • Fee ₱${totalFee.toFixed(0)}`,
+            body: `${order.deliveryMethod || 'PADALA'} to ${order.deliveryAddress} • Fee ₱${totalFee.toFixed(0)}${order.voucherId ? ' (Voucher)' : ''}`,
             tag: `rider_offer_${order.id}`,
             onFallbackToast: showToast,
           });
@@ -2296,19 +2333,24 @@ export function App() {
     riderToStoreKm: number;
     voucherId?: string;
     voucherDiscount?: number;
-  }) => {
-    if (!requireApprovedForAction() || !currentUser) return;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (!requireApprovedForAction() || !currentUser) {
+      return { ok: false, error: 'Your account must be approved before placing an order.' };
+    }
     if (cart.length === 0) {
-      showToast('Your basket is empty.');
-      return;
+      const msg = 'Your basket is empty.';
+      showToast(msg);
+      return { ok: false, error: msg };
     }
     const liveStore =
       stores.find((s) => s.id === params.store.id) ?? params.store;
     if (!liveStore.approved || !liveStore.openStatus) {
-      showToast(`${liveStore.name} is currently closed or unavailable.`);
-      return;
+      const msg = `${liveStore.name} is currently closed or unavailable.`;
+      showToast(msg);
+      return { ok: false, error: msg };
     }
-    const validVoucher = params.voucherId
+
+    let validVoucher = params.voucherId
       ? userVouchers.find(
           (v) =>
             v.id === params.voucherId &&
@@ -2316,7 +2358,32 @@ export function App() {
             !v.used
         )
       : undefined;
-    const newOrder = createOrderObject({
+
+    if (params.voucherId && !validVoucher) {
+      const msg = 'Selected voucher is no longer available.';
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    if (validVoucher) {
+      try {
+        const vSnap = await getDoc(doc(db, 'userVouchers', validVoucher.id));
+        if (
+          !vSnap.exists() ||
+          vSnap.data().userId !== currentUser.userId ||
+          Boolean(vSnap.data().used)
+        ) {
+          validVoucher = undefined;
+          const msg = 'This voucher was already used or is invalid. Please remove it and try again.';
+          showToast(msg);
+          return { ok: false, error: msg };
+        }
+      } catch {
+        // Proceed and let Firestore rules enforce atomicity
+      }
+    }
+
+    const baseOrder = createOrderObject({
       customer: currentUser,
       store: liveStore,
       cart,
@@ -2332,48 +2399,407 @@ export function App() {
       voucherDiscount: validVoucher ? params.voucherDiscount : 0,
       customerBarangay: currentUser.barangay,
     });
-    const orderPath = `orders/${newOrder.id}`;
-    try {
+
+    // Immediately offer PADALA & PASUYO orders to the nearest online rider so Rider confirms first
+    const eligibleRiders = riders.filter((r) => r.online && r.id === r.userId);
+    const rankedInitialRiders =
+      params.deliveryMethod !== 'PASABAY'
+        ? rankDispatchRiders({
+            order: baseOrder,
+            riders: eligibleRiders,
+            reviews,
+            activeOrders: orders,
+            excludedRiderIds: [],
+          })
+        : [];
+    let firstRider: (typeof rankedInitialRiders)[number] | null =
+      rankedInitialRiders[0] ?? null;
+
+    // Pre-verify candidate rider document exists at /riders/{uid} so the order create rule passes cleanly
+    if (firstRider) {
+      try {
+        const riderSnap = await getDoc(doc(db, 'riders', firstRider.riderId));
+        if (!riderSnap.exists() || !riderSnap.data()?.online) {
+          firstRider = null;
+        }
+      } catch {
+        firstRider = null;
+      }
+    }
+
+    const safeTotalAmount = Math.max(0, baseOrder.subtotal + baseOrder.deliveryFee);
+    const newOrder: Order = firstRider
+      ? {
+          ...baseOrder,
+          totalAmount: safeTotalAmount,
+          offeredRiderId: firstRider.riderId,
+          offerExpiresAt: Date.now() + RIDER_OFFER_TIMEOUT_MS,
+          dispatchQueue: rankedInitialRiders
+            .map((r) => r.riderId)
+            .slice(0, 40),
+          declinedRiderIds: [],
+          trackingNote:
+            `Waiting for Active Rider (${firstRider.riderName})`.slice(
+              0,
+              400
+            ),
+        }
+      : {
+          ...baseOrder,
+          totalAmount: safeTotalAmount,
+          offeredRiderId: '',
+          offerExpiresAt: 0,
+          dispatchQueue: [],
+          declinedRiderIds: [],
+          trackingNote: 'Waiting for Active Rider',
+        };
+
+    const writeOrderPayload = async (orderToWrite: Order) => {
+      const cleanVoucherId = String(orderToWrite.voucherId ?? '').trim().slice(0, 128);
+      const cleanOfferedRiderId = String(orderToWrite.offeredRiderId ?? '').trim().slice(0, 128);
+      const payload: Record<string, unknown> = {
+        id: String(orderToWrite.id),
+        customerId: String(orderToWrite.customerId),
+        customerName: String(orderToWrite.customerName).slice(0, 120),
+        customerPhone: String(orderToWrite.customerPhone ?? '').slice(0, 20),
+        deliveryAddress: String(orderToWrite.deliveryAddress).slice(0, 300),
+        deliveryNotes: String(orderToWrite.deliveryNotes ?? '').slice(0, 300),
+        storeId: String(orderToWrite.storeId),
+        storeOwnerId: String(orderToWrite.storeOwnerId),
+        storeName: String(orderToWrite.storeName).slice(0, 140),
+        riderId: '',
+        riderName: '',
+        riderVehicle: '',
+        riderPlateNumber: '',
+        itemsSummary: String(orderToWrite.itemsSummary).slice(0, 600),
+        items: orderToWrite.items.slice(0, 30).map((it) => ({
+          productId: String(it.productId || ''),
+          name: String(it.name || 'Item').slice(0, 120),
+          qty: Math.max(1, Math.round(Number(it.qty) || 1)),
+          price: Math.max(0, Number.isFinite(Number(it.price)) ? Number(it.price) : 0),
+          category: String(it.category || 'Menu').slice(0, 80),
+          selectedSauce: String(it.selectedSauce || '').slice(0, 80),
+        })),
+        subtotal: Math.max(0, Number(orderToWrite.subtotal) || 0),
+        deliveryFee: Math.max(0, Number(orderToWrite.deliveryFee) || 0),
+        merchantDeliverySubsidy: Math.max(
+          0,
+          Number.isFinite(Number(orderToWrite.merchantDeliverySubsidy))
+            ? Number(orderToWrite.merchantDeliverySubsidy)
+            : 0
+        ),
+        voucherDiscount: Math.max(
+          0,
+          Number.isFinite(Number(orderToWrite.voucherDiscount))
+            ? Number(orderToWrite.voucherDiscount)
+            : 0
+        ),
+        deliveryMethod: orderToWrite.deliveryMethod,
+        distanceKm: Math.max(
+          0,
+          Number.isFinite(Number(orderToWrite.distanceKm))
+            ? Number(orderToWrite.distanceKm)
+            : 0
+        ),
+        riderToStoreKm: Math.max(
+          0,
+          Number.isFinite(Number(orderToWrite.riderToStoreKm))
+            ? Number(orderToWrite.riderToStoreKm)
+            : 0
+        ),
+        batchGroupKey: String(orderToWrite.batchGroupKey ?? '').slice(0, 120),
+        pasabayBatchStaged: false,
+        batchRouteName: String(orderToWrite.batchRouteName ?? '').slice(0, 120),
+        totalAmount: Math.max(0, Number(orderToWrite.totalAmount) || 0),
+        paymentMethod: orderToWrite.paymentMethod,
+        status: 'PLACED',
+        callVerificationStatus: 'PENDING_CALL',
+        storeLat: Number.isFinite(Number(orderToWrite.storeLat))
+          ? Number(orderToWrite.storeLat)
+          : DingalanGeo.CENTER_LAT,
+        storeLng: Number.isFinite(Number(orderToWrite.storeLng))
+          ? Number(orderToWrite.storeLng)
+          : DingalanGeo.CENTER_LNG,
+        customerLat: Number.isFinite(Number(orderToWrite.customerLat))
+          ? Number(orderToWrite.customerLat)
+          : DingalanGeo.CENTER_LAT,
+        customerLng: Number.isFinite(Number(orderToWrite.customerLng))
+          ? Number(orderToWrite.customerLng)
+          : DingalanGeo.CENTER_LNG,
+        riderLat: Number.isFinite(Number(orderToWrite.riderLat))
+          ? Number(orderToWrite.riderLat)
+          : DingalanGeo.CENTER_LAT,
+        riderLng: Number.isFinite(Number(orderToWrite.riderLng))
+          ? Number(orderToWrite.riderLng)
+          : DingalanGeo.CENTER_LNG,
+        riderProgress: 0,
+        trackingNote: String(orderToWrite.trackingNote ?? '').slice(0, 400),
+        declinedRiderIds: [],
+        reviewed: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (cleanVoucherId) {
+        payload.voucherId = cleanVoucherId;
+      }
+      if (cleanOfferedRiderId) {
+        payload.offeredRiderId = cleanOfferedRiderId;
+        payload.offerExpiresAt = Number.isFinite(Number(orderToWrite.offerExpiresAt))
+          ? Number(orderToWrite.offerExpiresAt)
+          : 0;
+        payload.dispatchQueue = Array.isArray(orderToWrite.dispatchQueue)
+          ? orderToWrite.dispatchQueue.map((x) => String(x)).slice(0, 40)
+          : [];
+      }
       if (validVoucher) {
         const batch = writeBatch(db);
-        batch.set(doc(db, 'orders', newOrder.id), {
-          ...newOrder,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        batch.set(doc(db, 'orders', orderToWrite.id), payload);
         batch.update(doc(db, 'userVouchers', validVoucher.id), {
           used: true,
-          usedOrderId: newOrder.id,
+          usedOrderId: orderToWrite.id,
           updatedAt: serverTimestamp(),
         });
         await batch.commit();
       } else {
-        await setDoc(doc(db, 'orders', newOrder.id), {
-          ...newOrder,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        await setDoc(doc(db, 'orders', orderToWrite.id), payload);
       }
+      return payload;
+    };
+
+    try {
+      await writeOrderPayload(newOrder);
       setCart([]);
       void bumpLiveStatDelta('totalOrdersCount', 1);
       showToast(
-        `Order placed (${params.deliveryMethod})! Waiting for store call verification.`
+        firstRider
+          ? `Order placed! Waiting for Active Rider (${firstRider.riderName}).`
+          : `Order placed! Waiting for Active Rider.`
       );
+      return { ok: true };
     } catch (err) {
-      let diag = '';
-      try {
-        const [uSnap, sSnap] = await Promise.all([
-          getDoc(doc(db, 'users', currentUser.userId)),
-          getDoc(doc(db, 'stores', liveStore.id)),
-        ]);
-        const uStatus = uSnap.exists() ? String(uSnap.data().approvalStatus) : 'MISSING';
-        const sData = sSnap.exists() ? sSnap.data() : null;
-        diag = ` [diag: user=${uStatus}, storeExists=${sSnap.exists()}, storeApproved=${String(sData?.approved)}, storeOpen=${String(sData?.openStatus)}, ownerMatch=${sData?.ownerId === newOrder.storeOwnerId}, voucher=${validVoucher?.id || 'none'}]`;
-      } catch {
-        // ignore diagnostic lookup error
+      const rawMsg = err instanceof Error ? err.message : String(err);
+
+      // If write failed while offering to a rider (e.g. stale rider doc / race), retry cleanly without offeredRiderId
+      let retryErrorMsg: string | null = null;
+      let minimalRetryErrorMsg: string | null = null;
+      if (newOrder.offeredRiderId && rawMsg.toLowerCase().includes('permission')) {
+        try {
+          const fallbackOrder: Order = {
+            ...newOrder,
+            offeredRiderId: '',
+            offerExpiresAt: 0,
+            dispatchQueue: [],
+            trackingNote: 'Waiting for Active Rider',
+          };
+          await writeOrderPayload(fallbackOrder);
+          setCart([]);
+          void bumpLiveStatDelta('totalOrdersCount', 1);
+          showToast(`Order placed! Waiting for Active Rider.`);
+          return { ok: true };
+        } catch (retryErr) {
+          retryErrorMsg =
+            retryErr instanceof Error ? retryErr.message : String(retryErr);
+        }
       }
-      const msg = err instanceof Error ? `${err.message}${diag}` : `${String(err)}${diag}`;
-      handleFirestoreError(new Error(msg), OperationType.CREATE, orderPath);
+
+      // Second diagnostic fallback: refresh ID token and test strictly required fields only
+      if (!validVoucher && rawMsg.toLowerCase().includes('permission')) {
+        try {
+          if (firebaseUser) {
+            await firebaseUser.getIdToken(true).catch(() => null);
+          }
+          const minimalPayload = {
+            id: String(newOrder.id),
+            customerId: String(newOrder.customerId),
+            customerName: String(newOrder.customerName).slice(0, 120),
+            deliveryAddress: String(newOrder.deliveryAddress).slice(0, 300),
+            deliveryNotes: String(newOrder.deliveryNotes ?? '').slice(0, 300),
+            storeId: String(newOrder.storeId),
+            storeOwnerId: String(newOrder.storeOwnerId),
+            storeName: String(newOrder.storeName).slice(0, 140),
+            riderId: '',
+            riderName: '',
+            riderVehicle: '',
+            itemsSummary: String(newOrder.itemsSummary).slice(0, 600),
+            items: newOrder.items.slice(0, 30).map((it) => ({
+              productId: String(it.productId || ''),
+              name: String(it.name || 'Item').slice(0, 120),
+              qty: Math.max(1, Math.round(Number(it.qty) || 1)),
+              price: Math.max(0, Number.isFinite(Number(it.price)) ? Number(it.price) : 0),
+              category: String(it.category || 'Menu').slice(0, 80),
+              selectedSauce: String(it.selectedSauce || '').slice(0, 80),
+            })),
+            subtotal: Math.max(0, Number(newOrder.subtotal) || 0),
+            deliveryFee: Math.max(0, Number(newOrder.deliveryFee) || 0),
+            deliveryMethod: newOrder.deliveryMethod,
+            totalAmount: Math.max(0, Number(newOrder.totalAmount) || 0),
+            paymentMethod: newOrder.paymentMethod,
+            status: 'PLACED',
+            storeLat: Number.isFinite(Number(newOrder.storeLat))
+              ? Number(newOrder.storeLat)
+              : DingalanGeo.CENTER_LAT,
+            storeLng: Number.isFinite(Number(newOrder.storeLng))
+              ? Number(newOrder.storeLng)
+              : DingalanGeo.CENTER_LNG,
+            customerLat: Number.isFinite(Number(newOrder.customerLat))
+              ? Number(newOrder.customerLat)
+              : DingalanGeo.CENTER_LAT,
+            customerLng: Number.isFinite(Number(newOrder.customerLng))
+              ? Number(newOrder.customerLng)
+              : DingalanGeo.CENTER_LNG,
+            riderLat: Number.isFinite(Number(newOrder.riderLat))
+              ? Number(newOrder.riderLat)
+              : DingalanGeo.CENTER_LAT,
+            riderLng: Number.isFinite(Number(newOrder.riderLng))
+              ? Number(newOrder.riderLng)
+              : DingalanGeo.CENTER_LNG,
+            riderProgress: 0,
+            trackingNote: 'Waiting for Active Rider',
+            reviewed: false,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          await setDoc(doc(db, 'orders', newOrder.id), minimalPayload);
+          setCart([]);
+          void bumpLiveStatDelta('totalOrdersCount', 1);
+          showToast(`Order placed! Waiting for Active Rider.`);
+          return { ok: true };
+        } catch (minErr) {
+          minimalRetryErrorMsg =
+            minErr instanceof Error ? minErr.message : String(minErr);
+        }
+      }
+
+      let friendlyMsg = 'Hindi na-save ang order. Pakisubukan muli.';
+      try {
+        const [uSnap, sSnap, tokenRes, rSnap] = await Promise.all([
+          getDocFromServer(doc(db, 'users', currentUser.userId)).catch(() =>
+            getDoc(doc(db, 'users', currentUser.userId))
+          ),
+          getDocFromServer(doc(db, 'stores', liveStore.id)).catch(() =>
+            getDoc(doc(db, 'stores', liveStore.id))
+          ),
+          firebaseUser
+            ? firebaseUser.getIdTokenResult(true).catch(() => null)
+            : Promise.resolve(null),
+          newOrder.offeredRiderId
+            ? getDoc(doc(db, 'riders', newOrder.offeredRiderId)).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        const uData = uSnap.exists() ? uSnap.data() : null;
+        const uStatus = uData ? String(uData.approvalStatus) : 'MISSING';
+        const sData = sSnap.exists() ? sSnap.data() : null;
+        const tokenEmailVerified = tokenRes?.claims?.email_verified;
+        const validIdRe = /^[a-zA-Z0-9_-]{1,128}$/;
+        const failedRuleChecks: string[] = [];
+        const addIf = (cond: boolean, label: string) => {
+          if (cond) failedRuleChecks.push(label);
+        };
+        addIf(!firebaseUser, 'no_auth_user');
+        addIf(Boolean(firebaseUser && !firebaseUser.emailVerified), 'auth_email_unverified');
+        addIf(tokenEmailVerified !== true, `token_email_verified_${String(tokenEmailVerified)}`);
+        addIf(Boolean(firebaseUser && newOrder.customerId !== firebaseUser.uid), 'customerId_uid_mismatch');
+        addIf(uStatus !== ApprovalStatus.APPROVED, `user_status_${uStatus}`);
+        addIf(!sSnap.exists(), 'store_missing');
+        addIf(Boolean(sData && sData.approved !== true), `store_approved_${String(sData?.approved)}`);
+        addIf(Boolean(sData && sData.openStatus !== true), `store_open_${String(sData?.openStatus)}`);
+        addIf(Boolean(sData && sData.ownerId !== newOrder.storeOwnerId), 'store_owner_mismatch');
+        addIf(!validIdRe.test(newOrder.id), `invalid_order_id_${newOrder.id}`);
+        addIf(!validIdRe.test(newOrder.customerId), `invalid_customer_id_${newOrder.customerId}`);
+        addIf(!validIdRe.test(newOrder.storeId), `invalid_store_id_${newOrder.storeId}`);
+        addIf(!validIdRe.test(newOrder.storeOwnerId), `invalid_store_owner_id_${newOrder.storeOwnerId}`);
+        addIf(
+          Boolean(newOrder.offeredRiderId && !validIdRe.test(newOrder.offeredRiderId)),
+          'invalid_offered_rider_id'
+        );
+        addIf(
+          Boolean(newOrder.offeredRiderId && (!rSnap || !rSnap.exists())),
+          'offered_rider_doc_missing'
+        );
+        addIf(typeof newOrder.customerName !== 'string' || newOrder.customerName.length < 1 || newOrder.customerName.length > 120, 'customerName');
+        addIf(typeof newOrder.customerPhone !== 'string' || newOrder.customerPhone.length > 20, 'customerPhone');
+        addIf(typeof newOrder.deliveryAddress !== 'string' || newOrder.deliveryAddress.length < 1 || newOrder.deliveryAddress.length > 300, 'deliveryAddress');
+        addIf(typeof newOrder.deliveryNotes !== 'string' || newOrder.deliveryNotes.length > 300, 'deliveryNotes');
+        addIf(typeof newOrder.storeName !== 'string' || newOrder.storeName.length < 1 || newOrder.storeName.length > 140, 'storeName');
+        addIf(typeof newOrder.itemsSummary !== 'string' || newOrder.itemsSummary.length < 1 || newOrder.itemsSummary.length > 600, 'itemsSummary');
+        addIf(!Array.isArray(newOrder.items) || newOrder.items.length < 1 || newOrder.items.length > 30, 'items_len');
+        addIf(typeof newOrder.items?.[0] !== 'object' || newOrder.items[0] === null, 'items_0_not_map');
+        addIf(typeof newOrder.subtotal !== 'number' || !Number.isFinite(newOrder.subtotal) || newOrder.subtotal < 0, 'subtotal');
+        addIf(typeof newOrder.deliveryFee !== 'number' || !Number.isFinite(newOrder.deliveryFee) || newOrder.deliveryFee < 0, 'deliveryFee');
+        addIf(typeof newOrder.merchantDeliverySubsidy !== 'number' || !Number.isFinite(newOrder.merchantDeliverySubsidy) || (newOrder.merchantDeliverySubsidy ?? -1) < 0, 'merchantDeliverySubsidy');
+        addIf(typeof newOrder.voucherId !== 'string' || (newOrder.voucherId ?? '').length > 128, 'voucherId');
+        addIf(typeof newOrder.voucherDiscount !== 'number' || !Number.isFinite(newOrder.voucherDiscount) || (newOrder.voucherDiscount ?? -1) < 0, 'voucherDiscount');
+        addIf(!['PADALA', 'PASABAY', 'PASUYO'].includes(String(newOrder.deliveryMethod)), 'deliveryMethod');
+        addIf(typeof newOrder.distanceKm !== 'number' || !Number.isFinite(newOrder.distanceKm) || (newOrder.distanceKm ?? -1) < 0, 'distanceKm');
+        addIf(typeof newOrder.riderToStoreKm !== 'number' || !Number.isFinite(newOrder.riderToStoreKm) || (newOrder.riderToStoreKm ?? -1) < 0, 'riderToStoreKm');
+        addIf(typeof newOrder.batchGroupKey !== 'string' || (newOrder.batchGroupKey ?? '').length > 120, 'batchGroupKey');
+        addIf(typeof newOrder.pasabayBatchStaged !== 'boolean', 'pasabayBatchStaged');
+        addIf(typeof newOrder.batchRouteName !== 'string' || (newOrder.batchRouteName ?? '').length > 120, 'batchRouteName');
+        addIf(typeof newOrder.totalAmount !== 'number' || !Number.isFinite(newOrder.totalAmount) || newOrder.totalAmount < 0, 'totalAmount');
+        addIf(Math.abs(newOrder.totalAmount - (newOrder.subtotal + newOrder.deliveryFee)) > 0.05, 'totalAmount_mismatch');
+        addIf(!['COD', 'GCASH_CASH'].includes(String(newOrder.paymentMethod)), 'paymentMethod');
+        addIf(newOrder.status !== 'PLACED', 'status');
+        addIf(newOrder.callVerificationStatus !== 'PENDING_CALL', 'callVerificationStatus');
+        addIf(typeof newOrder.storeLat !== 'number' || !Number.isFinite(newOrder.storeLat), 'storeLat');
+        addIf(typeof newOrder.storeLng !== 'number' || !Number.isFinite(newOrder.storeLng), 'storeLng');
+        addIf(typeof newOrder.customerLat !== 'number' || !Number.isFinite(newOrder.customerLat), 'customerLat');
+        addIf(typeof newOrder.customerLng !== 'number' || !Number.isFinite(newOrder.customerLng), 'customerLng');
+        addIf(typeof newOrder.riderLat !== 'number' || !Number.isFinite(newOrder.riderLat), 'riderLat');
+        addIf(typeof newOrder.riderLng !== 'number' || !Number.isFinite(newOrder.riderLng), 'riderLng');
+        addIf(newOrder.riderProgress !== 0, 'riderProgress');
+        addIf(typeof newOrder.trackingNote !== 'string' || newOrder.trackingNote.length > 400, 'trackingNote');
+        addIf(typeof newOrder.offerExpiresAt !== 'number' || !Number.isFinite(newOrder.offerExpiresAt), 'offerExpiresAt');
+        addIf(!Array.isArray(newOrder.dispatchQueue) || newOrder.dispatchQueue.length > 40, 'dispatchQueue');
+        addIf(!Array.isArray(newOrder.declinedRiderIds) || newOrder.declinedRiderIds.length > 40, 'declinedRiderIds');
+        addIf(newOrder.reviewed !== false, 'reviewed');
+
+        if (firebaseUser && (!firebaseUser.emailVerified || tokenEmailVerified !== true)) {
+          friendlyMsg =
+            'Please verify your Google email first (or sign out and sign in again) before placing an order.';
+        } else if (uStatus !== ApprovalStatus.APPROVED) {
+          friendlyMsg = 'Your account is not approved yet to place orders.';
+        } else if (!sSnap.exists() || !sData?.approved || !sData?.openStatus) {
+          friendlyMsg = `${liveStore.name} is currently closed or unavailable.`;
+        } else if (sData?.ownerId !== newOrder.storeOwnerId) {
+          friendlyMsg = 'Store ownership mismatch. Please refresh the page and try again.';
+        } else if (rawMsg.toLowerCase().includes('permission')) {
+          friendlyMsg = validVoucher
+            ? 'Order rejected by server (voucher/order verification failed). Please refresh and retry.'
+            : failedRuleChecks.length > 0
+              ? `Order rejected (${failedRuleChecks.join(', ')}). Please refresh and retry.`
+              : 'Order rejected by server (permission denied). Please refresh and retry.';
+        }
+        console.error('Order creation failed:', rawMsg, {
+          retryErrorMsg,
+          minimalRetryErrorMsg,
+          failedRuleChecks,
+          serverUserRole: uData?.registeredRole,
+          serverUserStatus: uStatus,
+          serverStoreApproved: sData?.approved,
+          serverStoreOpen: sData?.openStatus,
+          serverStoreOwnerId: sData?.ownerId,
+          tokenSignInProvider: tokenRes?.signInProvider,
+          authEmailVerified: firebaseUser?.emailVerified,
+          tokenEmailVerified,
+          orderId: newOrder.id,
+          storeId: newOrder.storeId,
+          storeOwnerId: newOrder.storeOwnerId,
+          customerId: newOrder.customerId,
+          offeredRiderId: newOrder.offeredRiderId,
+          offeredRiderExists: rSnap?.exists() ?? null,
+          voucherId: validVoucher?.id || 'none',
+          totalAmount: newOrder.totalAmount,
+          subtotal: newOrder.subtotal,
+          deliveryFee: newOrder.deliveryFee,
+        });
+      } catch {
+        console.error('Order creation failed:', rawMsg, {
+          retryErrorMsg,
+          minimalRetryErrorMsg,
+        });
+      }
+      showToast(friendlyMsg);
+      return { ok: false, error: friendlyMsg };
     }
   };
 
@@ -2455,10 +2881,17 @@ export function App() {
   };
 
   // Merchant: Step 1 Accept -> Move to ACCEPTED_CALL_PENDING (Call Verification)
+  // Requires Rider confirmation first (riderId must be assigned)
   const handleAcceptOrderForCall = async (orderId: string) => {
     if (!requireApprovedForAction()) return;
     const targetOrder = orders.find((o) => o.id === orderId);
-    if (isMerchantStoreSuspended(targetOrder?.storeId)) return;
+    if (!targetOrder || isMerchantStoreSuspended(targetOrder.storeId)) return;
+    if (!targetOrder.riderId) {
+      showToast(
+        'Hintayin munang i-confirm ng Rider ang order bago ito i-process.'
+      );
+      return;
+    }
     try {
       await updateDoc(doc(db, 'orders', orderId), {
         status: OrderStatus.ACCEPTED_CALL_PENDING,
@@ -2473,7 +2906,7 @@ export function App() {
     }
   };
 
-  // Merchant: Step 2 Call Result -> Contacted (PREPARING + start rider search) or Not Contacted
+  // Merchant: Step 2 Call Result -> Contacted (PREPARING) or Not Contacted
   const handleConfirmOrderCallResult = async (
     orderId: string,
     contacted: boolean
@@ -2481,24 +2914,15 @@ export function App() {
     if (!requireApprovedForAction()) return;
     const targetOrder = orders.find((o) => o.id === orderId);
     if (!targetOrder || isMerchantStoreSuspended(targetOrder.storeId)) return;
+    if (contacted && !targetOrder.riderId) {
+      showToast(
+        'Hintayin munang i-confirm ng Rider ang order bago mag-prepare.'
+      );
+      return;
+    }
 
     try {
       if (contacted) {
-        if (targetOrder.deliveryMethod === 'PASABAY' && !targetOrder.riderId) {
-          await updateDoc(doc(db, 'orders', orderId), {
-            callVerificationStatus: 'CONTACTED',
-            trackingNote: targetOrder.pasabayBatchStaged
-              ? 'Customer confirmed by phone. Waiting in Batch Order for Rider acceptance before kitchen preparation.'
-              : 'Customer confirmed by phone. Ready to be placed in Batch Order so a Rider can accept first.',
-            updatedAt: serverTimestamp(),
-          });
-          showToast(
-            targetOrder.pasabayBatchStaged
-              ? 'Confirmed! Waiting for a Rider to accept this Batch Order before kitchen prep.'
-              : 'Confirmed! Ilagay sa Batch Order tab/route para ma-accept ng Rider bago ihanda.'
-          );
-          return;
-        }
         await updateDoc(doc(db, 'orders', orderId), {
           status: OrderStatus.PREPARING,
           callVerificationStatus: 'CONTACTED',
@@ -2594,14 +3018,13 @@ export function App() {
     if (currentUser?.registeredRole === DashboardRole.MERCHANT) {
       if (isMerchantStoreSuspended(targetOrder?.storeId)) return;
       if (
-        targetOrder?.deliveryMethod === 'PASABAY' &&
-        targetOrder.pasabayBatchStaged &&
-        (status === OrderStatus.PREPARING ||
+        (status === OrderStatus.ACCEPTED_CALL_PENDING ||
+          status === OrderStatus.PREPARING ||
           status === OrderStatus.READY_FOR_PICKUP) &&
-        !targetOrder.riderId
+        !targetOrder?.riderId
       ) {
         showToast(
-          'Need muna i-accept ng Rider ang Batch Order bago ihanda ng merchant.'
+          'Hintayin munang i-confirm ng Rider ang order bago ito i-process o ihanda.'
         );
         return;
       }
@@ -2658,7 +3081,7 @@ export function App() {
         pasabayBatchStaged: true,
         batchRouteName: assignedRoute,
         batchGroupKey: nextBatchKey,
-        trackingNote: `Placed in Pasabay Batch Order (${assignedRoute}) — waiting for Rider acceptance before kitchen preparation.`,
+        trackingNote: `Pasabay Batch (${assignedRoute}) — Waiting for Active Rider`,
         updatedAt: serverTimestamp(),
       });
       const updatedOrder: Order = {
@@ -2671,8 +3094,8 @@ export function App() {
       const overflowNote = bucketIndex > 0 ? ` (${baseRoute} is full at 5 orders)` : '';
       showToast(
         offered
-          ? `Placed in ${assignedRoute}${overflowNote} & sent to Rider Jobs!`
-          : `Placed in ${assignedRoute}${overflowNote} — waiting for online rider.`
+          ? `Placed in ${assignedRoute}${overflowNote} — Waiting for Active Rider.`
+          : `Placed in ${assignedRoute}${overflowNote} — No active rider online.`
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
@@ -2683,6 +3106,11 @@ export function App() {
     if (!requireApprovedForAction()) return;
     const targetOrder = orders.find((o) => o.id === orderId);
     if (!targetOrder || isMerchantStoreSuspended(targetOrder.storeId)) return;
+    const dedupeKey =
+      targetOrder.deliveryMethod === 'PASABAY' && targetOrder.batchGroupKey
+        ? `batch:${targetOrder.batchGroupKey}`
+        : targetOrder.id;
+    lastUnassignedDispatchRef.current.set(dedupeKey, Date.now());
     const extraExcluded = targetOrder.offeredRiderId
       ? [targetOrder.offeredRiderId]
       : [];
@@ -2694,11 +3122,11 @@ export function App() {
     if (offered) {
       showToast(
         targetOrder.deliveryMethod === 'PASABAY'
-          ? 'Pasabay batch offer sent to 1 nearest rider!'
-          : 'Offer sent to nearest high-rated rider!'
+          ? 'Pasabay batch offer sent to active rider!'
+          : 'Offer sent to nearest active rider!'
       );
     } else {
-      showToast('No online available riders found right now.');
+      showToast('No active rider available right now.');
     }
   };
 
@@ -3385,7 +3813,10 @@ export function App() {
       const batch = writeBatch(db);
       const noteText =
         targets.length > 1
-          ? `${rider.riderName} accepted Pasabay Batch (${targets.length} orders)!`
+          ? `${rider.riderName} confirmed Pasabay Batch (${targets.length} orders)! Waiting for merchant to prepare.`
+          : order.status === OrderStatus.PLACED ||
+            order.status === OrderStatus.ACCEPTED_CALL_PENDING
+          ? `${rider.riderName} confirmed delivery! Waiting for ${order.storeName} to accept & prepare.`
           : `${rider.riderName} accepted the delivery offer!`;
       targets.forEach((o) => {
         batch.update(doc(db, 'orders', o.id), {
@@ -3405,8 +3836,10 @@ export function App() {
       await batch.commit();
       showToast(
         targets.length > 1
-          ? `Pasabay Batch (${targets.length} orders) accepted! Head to ${order.storeName}.`
-          : `Offer accepted! Head to ${order.storeName}.`
+          ? `Pasabay Batch (${targets.length} orders) confirmed! Wait for ${order.storeName} to mark Ready.`
+          : order.status === OrderStatus.READY_FOR_PICKUP
+          ? `Offer accepted! Head to ${order.storeName} for pickup.`
+          : `Delivery confirmed! Wait for ${order.storeName} to accept & mark Ready for Pickup.`
       );
       return true;
     } catch (err) {
@@ -3498,7 +3931,6 @@ export function App() {
       return;
     }
     if (
-      order.deliveryMethod === 'PASABAY' &&
       (order.status === OrderStatus.PLACED ||
         order.status === OrderStatus.ACCEPTED_CALL_PENDING ||
         order.status === OrderStatus.PREPARING) &&
@@ -3507,7 +3939,7 @@ export function App() {
         newStatus === OrderStatus.DELIVERED)
     ) {
       showToast(
-        `Hintayin munang i-mark ni ${order.storeName} bilang Ready for Pickup ang Pasabay batch order.`
+        `Hintayin munang i-mark ni ${order.storeName} bilang Ready for Pickup ang order.`
       );
       return;
     }

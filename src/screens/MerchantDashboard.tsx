@@ -4,6 +4,7 @@ import {
   BarChart3,
   BellRing,
   CheckCircle2,
+  Clock,
   Coins,
   Download,
   FolderPlus,
@@ -187,6 +188,9 @@ export function MerchantDashboard({
   const [replyingReview, setReplyingReview] = useState<Review | null>(null);
   const [followUpOrder, setFollowUpOrder] = useState<Order | null>(null);
   const [decliningOrder, setDecliningOrder] = useState<Order | null>(null);
+  const [decliningReason, setDecliningReason] = useState<string>(
+    'Cancelled by store'
+  );
   const [confirmingContactOrder, setConfirmingContactOrder] =
     useState<Order | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -487,7 +491,7 @@ export function MerchantDashboard({
                     Completed &amp; cancelled orders are recorded inside the{' '}
                     <button
                       type="button"
-                      onClick={() => setSelectedTab(3)}
+                      onClick={() => setSelectedTab(4)}
                       className="text-[#0284C7] font-bold underline cursor-pointer"
                     >
                       Sales Report
@@ -513,14 +517,22 @@ export function MerchantDashboard({
                     order.status === OrderStatus.READY_FOR_PICKUP;
                   const alreadyFollowedUp = Boolean(order.merchantFollowUpAt);
                   const isPasabay = order.deliveryMethod === 'PASABAY';
+                  const isAwaitingRiderConfirm =
+                    !order.riderId &&
+                    (order.status === OrderStatus.PLACED ||
+                      order.status === OrderStatus.ACCEPTED_CALL_PENDING ||
+                      order.status === OrderStatus.PREPARING ||
+                      order.status === OrderStatus.READY_FOR_PICKUP);
                   const isPasabayWaitingRider =
                     isPasabay && Boolean(order.pasabayBatchStaged) && !order.riderId;
                   const needsIndividualRiderSearch =
                     !insidePasabayBatch &&
                     !isPasabay &&
-                    (order.status === OrderStatus.PREPARING ||
-                      order.status === OrderStatus.READY_FOR_PICKUP) &&
-                    !order.riderId;
+                    !order.riderId &&
+                    (order.status === OrderStatus.PLACED ||
+                      order.status === OrderStatus.ACCEPTED_CALL_PENDING ||
+                      order.status === OrderStatus.PREPARING ||
+                      order.status === OrderStatus.READY_FOR_PICKUP);
                   const offeredRider = order.offeredRiderId
                     ? riders.find((r) => r.userId === order.offeredRiderId)
                     : null;
@@ -533,6 +545,27 @@ export function MerchantDashboard({
                       : 0;
                   const selectedRoute =
                     routeSelectionByOrder[order.id] ?? defaultRouteForOrder(order);
+                  const onlineRiderIds = riders
+                    .filter((r) => r.online)
+                    .map((r) => r.userId);
+                  const declinedIds = order.declinedRiderIds ?? [];
+                  const allOnlineDeclined =
+                    onlineRiderIds.length > 0 &&
+                    onlineRiderIds.every((id) => declinedIds.includes(id));
+                  const waitMins = Math.floor(
+                    Math.max(0, nowMs - order.createdAt) / 60000
+                  );
+                  const isNoActiveRider =
+                    isAwaitingRiderConfirm &&
+                    (onlineRiderIds.length === 0 ||
+                      allOnlineDeclined ||
+                      (waitMins >= 3 && !order.offeredRiderId));
+                  const noRiderText =
+                    onlineRiderIds.length === 0
+                      ? 'No online rider right now.'
+                      : allOnlineDeclined
+                      ? 'All online riders declined or missed the offer.'
+                      : 'No rider accepted after 3+ minutes.';
 
                   return (
                     <div
@@ -596,15 +629,67 @@ export function MerchantDashboard({
                         </div>
                       )}
 
-                      {order.riderName && (
-                        <p className="text-xs font-semibold text-[#0EA5E9]">
-                          Assigned Rider: {order.riderName} ({order.riderVehicle}
-                          {order.riderPlateNumber
-                            ? ` • Plate: ${order.riderPlateNumber}`
-                            : ''}
-                          )
-                        </p>
-                      )}
+                      {order.riderName ? (
+                        <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 text-xs text-emerald-950 flex items-center justify-between gap-2">
+                          <span className="font-bold">
+                            Rider Confirmed: {order.riderName} ({order.riderVehicle || 'Motorcycle'}
+                            {order.riderPlateNumber
+                              ? ` • Plate: ${order.riderPlateNumber}`
+                              : ''}
+                            )
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold shrink-0">
+                            Ready to Process
+                          </span>
+                        </div>
+                      ) : isNoActiveRider ? (
+                        <div className="bg-red-50 border border-red-200 rounded-xl px-3 py-2.5 text-xs text-red-950 space-y-2">
+                          <div className="space-y-0.5">
+                            <p className="font-bold flex items-center gap-1.5 text-red-800">
+                              <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                              No Active Rider Available
+                            </p>
+                            <p className="text-[11px] text-red-800/90">
+                              {noRiderText}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={!canOperateStore}
+                              onClick={() => onTriggerRiderSearch(order.id)}
+                              className="px-3 py-1.5 rounded-lg bg-white border border-red-300 text-red-700 hover:bg-red-100/60 text-[11px] font-bold disabled:opacity-40 cursor-pointer"
+                            >
+                              Retry Riders
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!canOperateStore}
+                              onClick={() => {
+                                setDecliningReason(
+                                  'No active rider available right now'
+                                );
+                                setDecliningOrder(order);
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold disabled:opacity-40 cursor-pointer"
+                            >
+                              Cancel (No Rider)
+                            </button>
+                          </div>
+                        </div>
+                      ) : isAwaitingRiderConfirm ? (
+                        <div className="bg-amber-50 border border-amber-300 rounded-xl px-3 py-2 text-xs text-amber-950 flex items-center justify-between gap-2">
+                          <p className="font-bold flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                            Waiting for Active Rider
+                          </p>
+                          {waitMins >= 1 && (
+                            <span className="text-[11px] font-semibold text-amber-800 shrink-0">
+                              {waitMins}m
+                            </span>
+                          )}
+                        </div>
+                      ) : null}
 
                       {/* Customer follow-up alert */}
                       {order.customerFollowUpTarget === 'MERCHANT' &&
@@ -673,21 +758,18 @@ export function MerchantDashboard({
 
                       {/* PASABAY STAGED & WAITING RIDER ACCEPTANCE LOCK */}
                       {isPasabayWaitingRider && (
-                        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 text-xs text-amber-900 space-y-1">
+                        <div className="bg-amber-50 border border-amber-200 rounded-2xl px-3 py-2 text-xs text-amber-900">
                           <p className="font-bold">
-                            Batch: {order.batchRouteName} — Waiting for Rider
-                          </p>
-                          <p className="text-[11px]">
-                            Sent to Rider Jobs. Unlocks once accepted.
+                            Batch: {order.batchRouteName} — Waiting for Active Rider
                           </p>
                         </div>
                       )}
 
-                      {/* PASABAY RIDER ACCEPTED -> READY TO PREPARE */}
+                      {/* PASABAY RIDER ACCEPTED -> UNLOCKED (if already call-pending with rider, allow Accept/Call) */}
                       {isPasabay &&
                         Boolean(order.riderId) &&
-                        (order.status === OrderStatus.PLACED ||
-                          order.status === OrderStatus.ACCEPTED_CALL_PENDING) && (
+                        order.status === OrderStatus.ACCEPTED_CALL_PENDING &&
+                        order.callVerificationStatus === 'CONTACTED' && (
                           <button
                             type="button"
                             disabled={!canOperateStore}
@@ -695,30 +777,35 @@ export function MerchantDashboard({
                               onUpdateOrderStatus(
                                 order.id,
                                 OrderStatus.PREPARING,
-                                'Rider accepted Pasabay batch — kitchen started preparing'
+                                'Rider confirmed Pasabay batch — kitchen started preparing'
                               )
                             }
                             className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-40 cursor-pointer"
                           >
-                            Rider Accepted ({order.riderName || 'Rider'}) — Start Preparing
+                            Rider Confirmed ({order.riderName || 'Rider'}) — Start Preparing
                           </button>
                         )}
 
-                      {/* STEP 1: PLACED -> Accept (moves to Call Verification) or Decline (with Confirmation) */}
+                      {/* STEP 1: PLACED -> Accept (ONLY after Rider confirms) or Decline (with Confirmation) */}
                       {order.status === OrderStatus.PLACED && (
                         <div className="flex gap-2 pt-1">
                           <button
                             type="button"
-                            disabled={!canOperateStore}
+                            disabled={!canOperateStore || !order.riderId}
                             onClick={() => onAcceptOrderForCall(order.id)}
-                            className="flex-1 py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold disabled:opacity-40 cursor-pointer"
+                            className="flex-1 py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                           >
-                            Accept Order (Call Customer First)
+                            {order.riderId
+                              ? 'Accept Order (Call Customer First)'
+                              : 'Waiting for Active Rider'}
                           </button>
                           <button
                             type="button"
                             disabled={!canOperateStore}
-                            onClick={() => setDecliningOrder(order)}
+                            onClick={() => {
+                              setDecliningReason('Cancelled by store');
+                              setDecliningOrder(order);
+                            }}
                             className="px-4 py-2.5 rounded-xl border border-red-200 text-xs font-bold text-red-600 hover:bg-red-50 disabled:opacity-40 cursor-pointer"
                           >
                             Decline
@@ -779,13 +866,13 @@ export function MerchantDashboard({
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             <button
                               type="button"
-                              disabled={!canOperateStore}
+                              disabled={!canOperateStore || !order.riderId}
                               onClick={() => setConfirmingContactOrder(order)}
-                              className="py-2.5 px-3 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                              className="py-2.5 px-3 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                             >
                               <CheckCircle2 className="w-4 h-4" />
-                              {isPasabay && !order.riderId
-                                ? 'Confirm Call (Wait for Rider)'
+                              {!order.riderId
+                                ? 'Waiting for Active Rider'
                                 : 'Contacted — Start Preparing'}
                             </button>
                             <button
@@ -802,7 +889,10 @@ export function MerchantDashboard({
                           <button
                             type="button"
                             disabled={!canOperateStore}
-                            onClick={() => setDecliningOrder(order)}
+                            onClick={() => {
+                              setDecliningReason('Unreachable customer number');
+                              setDecliningOrder(order);
+                            }}
                             className="w-full py-2 rounded-xl border border-red-200 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-40 cursor-pointer"
                           >
                             Cancel / Decline Unreachable Booking
@@ -812,7 +902,7 @@ export function MerchantDashboard({
 
                       {/* STEP 3: PREPARING -> Ready for Pickup */}
                       {order.status === OrderStatus.PREPARING &&
-                        !isPasabayWaitingRider && (
+                        Boolean(order.riderId) && (
                           <button
                             type="button"
                             disabled={!canOperateStore}
@@ -1203,7 +1293,7 @@ export function MerchantDashboard({
                             <div className="bg-white rounded-xl p-2.5 border border-indigo-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                               <div className="text-xs text-[#082F49] space-y-0.5">
                                 <p className="font-bold text-indigo-900">
-                                  Waiting for Rider Acceptance (Rider Jobs Tab)
+                                  Waiting for Active Rider
                                 </p>
                                 {offeredOrder?.offeredRiderId &&
                                 batchOfferSecs > 0 ? (
@@ -1214,11 +1304,7 @@ export function MerchantDashboard({
                                     </strong>{' '}
                                     • {batchOfferSecs}s left
                                   </p>
-                                ) : (
-                                  <p className="text-[11px] text-[#4B6882]">
-                                    Waiting for Rider acceptance.
-                                  </p>
-                                )}
+                                ) : null}
                               </div>
                               <button
                                 type="button"
@@ -1266,24 +1352,28 @@ export function MerchantDashboard({
 
                                 {!ord.riderId ? (
                                   <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
-                                    Locked — waiting for Rider.
+                                    Waiting for Active Rider
                                   </p>
-                                ) : (ord.status === OrderStatus.PLACED ||
-                                    ord.status ===
-                                      OrderStatus.ACCEPTED_CALL_PENDING) ? (
+                                ) : ord.status === OrderStatus.PLACED ? (
+                                  <button
+                                    type="button"
+                                    disabled={!canOperateStore}
+                                    onClick={() => onAcceptOrderForCall(ord.id)}
+                                    className="w-full py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold disabled:opacity-40 cursor-pointer"
+                                  >
+                                    Accept Order (Call Customer First)
+                                  </button>
+                                ) : ord.status ===
+                                  OrderStatus.ACCEPTED_CALL_PENDING ? (
                                   <button
                                     type="button"
                                     disabled={!canOperateStore}
                                     onClick={() =>
-                                      onUpdateOrderStatus(
-                                        ord.id,
-                                        OrderStatus.PREPARING,
-                                        'Rider accepted batch — kitchen started preparing'
-                                      )
+                                      setConfirmingContactOrder(ord)
                                     }
                                     className="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-40 cursor-pointer"
                                   >
-                                    Start Preparing (Rider Accepted)
+                                    Confirm Call &amp; Start Preparing
                                   </button>
                                 ) : ord.status === OrderStatus.PREPARING ? (
                                   <button
@@ -1730,10 +1820,15 @@ export function MerchantDashboard({
       {decliningOrder && (
         <MerchantDeclineOrderModal
           order={decliningOrder}
-          onDismiss={() => setDecliningOrder(null)}
+          defaultReason={decliningReason}
+          onDismiss={() => {
+            setDecliningOrder(null);
+            setDecliningReason('Cancelled by store');
+          }}
           onConfirm={(reason) => {
             onDeclineOrder(decliningOrder.id, reason);
             setDecliningOrder(null);
+            setDecliningReason('Cancelled by store');
           }}
         />
       )}
@@ -2309,14 +2404,16 @@ function MerchantSalesReportTab({
 
 function MerchantDeclineOrderModal({
   order,
+  defaultReason = 'Cancelled by store',
   onDismiss,
   onConfirm,
 }: {
   order: Order;
+  defaultReason?: string;
   onDismiss: () => void;
   onConfirm: (reason: string) => void;
 }) {
-  const [reason, setReason] = useState('Cancelled by store');
+  const [reason, setReason] = useState(defaultReason);
   return (
     <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
       <div className="bg-white rounded-3xl max-w-md w-full p-5 shadow-xl space-y-3">

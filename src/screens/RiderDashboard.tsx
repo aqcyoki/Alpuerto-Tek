@@ -560,14 +560,13 @@ function ActiveTripTab({
   const hasVoucher = Boolean(activeTrip.voucherId || voucherDiscount > 0);
   const totalRiderDeliveryFee =
     activeTrip.deliveryFee + merchantSubsidy + voucherDiscount;
-  const isPasabayAwaitingMerchantReady =
-    activeTrip.deliveryMethod === 'PASABAY' &&
-    (activeTrip.status === OrderStatus.PLACED ||
-      activeTrip.status === OrderStatus.ACCEPTED_CALL_PENDING ||
-      activeTrip.status === OrderStatus.PREPARING);
+  const isAwaitingMerchantReady =
+    activeTrip.status === OrderStatus.PLACED ||
+    activeTrip.status === OrderStatus.ACCEPTED_CALL_PENDING ||
+    activeTrip.status === OrderStatus.PREPARING;
 
   const handleBroadcastGps = () => {
-    if (isPasabayAwaitingMerchantReady) return;
+    if (isAwaitingMerchantReady) return;
     const interpolatedLat =
       activeTrip.storeLat +
       (activeTrip.customerLat - activeTrip.storeLat) * sliderProgress;
@@ -680,17 +679,19 @@ function ActiveTripTab({
           />
         )}
 
-        {isPasabayAwaitingMerchantReady && (
+        {isAwaitingMerchantReady && (
           <div className="bg-amber-50 border border-amber-300 rounded-xl p-2.5 text-xs text-amber-950">
             <p className="font-bold flex items-center gap-1.5">
-              <Layers className="w-4 h-4 text-amber-600 shrink-0" />
-              Pasabay Batch Accepted
+              <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+              Delivery Confirmed
               {activeTrip.batchRouteName ? ` (${activeTrip.batchRouteName})` : ''}
             </p>
             <p className="text-[11px] text-amber-900 mt-0.5">
-              {activeTrip.status === OrderStatus.PREPARING
-                ? `Preparing — unlocks when Ready for Pickup.`
-                : `Waiting for Merchant Ready for Pickup.`}
+              {activeTrip.status === OrderStatus.PLACED
+                ? `Waiting for ${activeTrip.storeName} to accept & call customer.`
+                : activeTrip.status === OrderStatus.ACCEPTED_CALL_PENDING
+                ? `${activeTrip.storeName} is calling customer to confirm.`
+                : `Kitchen preparing — unlocks when Ready for Pickup.`}
             </p>
           </div>
         )}
@@ -784,7 +785,7 @@ function ActiveTripTab({
 
         <button
           type="button"
-          disabled={!isAccountApproved || isPasabayAwaitingMerchantReady}
+          disabled={!isAccountApproved || isAwaitingMerchantReady}
           onClick={handleBroadcastGps}
           className="w-full py-2.5 rounded-xl bg-[#0EA5E9] hover:bg-[#0284C7] text-white text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
         >
@@ -795,7 +796,7 @@ function ActiveTripTab({
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            disabled={!isAccountApproved || isPasabayAwaitingMerchantReady}
+            disabled={!isAccountApproved || isAwaitingMerchantReady}
             onClick={() => {
               const lat =
                 activeTrip.storeLat +
@@ -819,7 +820,7 @@ function ActiveTripTab({
           </button>
           <button
             type="button"
-            disabled={!isAccountApproved || isPasabayAwaitingMerchantReady}
+            disabled={!isAccountApproved || isAwaitingMerchantReady}
             onClick={() => {
               const lat =
                 activeTrip.storeLat +
@@ -858,7 +859,7 @@ function ActiveTripTab({
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold shrink-0 ${
                 !isAccountApproved ||
                 isProcessingProof ||
-                isPasabayAwaitingMerchantReady
+                isAwaitingMerchantReady
                   ? 'opacity-40 cursor-not-allowed pointer-events-none'
                   : 'cursor-pointer'
               }`}
@@ -876,7 +877,7 @@ function ActiveTripTab({
                 disabled={
                   !isAccountApproved ||
                   isProcessingProof ||
-                  isPasabayAwaitingMerchantReady
+                  isAwaitingMerchantReady
                 }
                 onChange={handleProofCapture}
                 className="hidden"
@@ -909,7 +910,7 @@ function ActiveTripTab({
             !isAccountApproved ||
             !proofImageData ||
             isProcessingProof ||
-            isPasabayAwaitingMerchantReady
+            isAwaitingMerchantReady
           }
           onClick={() =>
             onUpdateTracking(
@@ -924,7 +925,7 @@ function ActiveTripTab({
           }
           className="w-full py-3 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-sm font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
         >
-          {isPasabayAwaitingMerchantReady
+          {isAwaitingMerchantReady
             ? 'Waiting for Merchant — Ready for Pickup'
             : `Complete & Mark Delivered (+${formatPeso(totalRiderDeliveryFee)})`}
         </button>
@@ -1337,6 +1338,8 @@ function OfferedJobsTab({
                     ? 'Finish Active'
                     : !rider.online
                     ? 'Go Online'
+                    : job.status === OrderStatus.PLACED
+                    ? 'Confirm Delivery'
                     : 'Accept Offer'}
                 </button>
               </div>

@@ -129,7 +129,7 @@ export function CustomerDashboard({
     riderToStoreKm: number;
     voucherId?: string;
     voucherDiscount?: number;
-  }) => void;
+  }) => Promise<{ ok: boolean; error?: string }>;
   onReorderOrder: (order: Order) => boolean;
   onCancelOrder: (orderId: string) => void;
   onDeleteCancelledOrder: (orderId: string) => void;
@@ -1016,15 +1016,18 @@ export function CustomerDashboard({
               onClearCart();
               setShowCheckoutDialog(false);
             }}
-            onConfirm={(payload) => {
-              onPlaceOrder({
+            onConfirm={async (payload) => {
+              const result = await onPlaceOrder({
                 store: checkoutStore,
                 ...payload,
               });
-              setShowCheckoutDialog(false);
-              setSelectedStoreId(null);
-              setSelectedStoreMenuCat(null);
-              setSelectedTab(1);
+              if (result.ok) {
+                setShowCheckoutDialog(false);
+                setSelectedStoreId(null);
+                setSelectedStoreMenuCat(null);
+                setSelectedTab(1);
+              }
+              return result;
             }}
           />
         )}
@@ -1272,6 +1275,26 @@ export function CustomerDashboard({
                 const callFailed = order.callVerificationStatus === 'NOT_CONTACTED';
 
                 const isPasabay = order.deliveryMethod === 'PASABAY';
+                const onlineRiderIds = riders
+                  .filter((r) => r.online)
+                  .map((r) => r.userId);
+                const declinedIds = order.declinedRiderIds ?? [];
+                const allOnlineDeclined =
+                  onlineRiderIds.length > 0 &&
+                  onlineRiderIds.every((id) => declinedIds.includes(id));
+                const waitMins = Math.floor(elapsedMs / 60000);
+                const isNoActiveRider =
+                  order.status === OrderStatus.PLACED &&
+                  !order.riderId &&
+                  (onlineRiderIds.length === 0 ||
+                    allOnlineDeclined ||
+                    (waitMins >= 3 && !order.offeredRiderId));
+                const noRiderMessage =
+                  onlineRiderIds.length === 0
+                    ? 'Walang active rider online ngayon.'
+                    : allOnlineDeclined
+                    ? 'Walang rider na tumanggap sa ngayon.'
+                    : 'Wala pang rider na tumanggap matapos ang 3 minuto.';
 
                 return (
                   <div
@@ -1296,8 +1319,59 @@ export function CustomerDashboard({
                       <StatusBadge status={order.status} />
                     </div>
 
-                    {/* Pasabay / Batch Order Patient Wait Reminder */}
-                    {isPasabay && (
+                    {/* Rider-First Status Banner */}
+                    {order.status === OrderStatus.PLACED && (
+                      order.riderId ? (
+                        <div className="rounded-xl p-3 text-xs flex items-start gap-2.5 border bg-emerald-50 border-emerald-200 text-emerald-950">
+                          <Clock className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                          <div>
+                            <p className="font-bold">
+                              Rider Confirmed: {order.riderName || 'Assigned Rider'}
+                            </p>
+                            <p className="mt-0.5 text-[11px] leading-relaxed">
+                              Hintayin ang tawag ng {order.storeName}.
+                            </p>
+                          </div>
+                        </div>
+                      ) : isNoActiveRider ? (
+                        <div className="rounded-xl p-3 text-xs border bg-red-50 border-red-200 text-red-950 space-y-2">
+                          <div className="flex items-start gap-2">
+                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                            <div>
+                              <p className="font-bold text-red-800">
+                                No Active Rider Available
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-red-800/90 leading-relaxed">
+                                {noRiderMessage} Pwede kang maghintay pa o i-cancel ang order.
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!isAccountApproved}
+                            onClick={() => setCancellingOrder(order)}
+                            className="w-full py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold disabled:opacity-40 cursor-pointer"
+                          >
+                            Cancel Order
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="rounded-xl px-3 py-2.5 text-xs flex items-center justify-between gap-2 border bg-amber-50 border-amber-200 text-amber-950">
+                          <p className="font-bold flex items-center gap-2">
+                            <Clock className="w-4 h-4 shrink-0 text-amber-600" />
+                            Waiting for Active Rider
+                          </p>
+                          {waitMins >= 1 && (
+                            <span className="text-[11px] font-semibold text-amber-800 shrink-0">
+                              {waitMins}m
+                            </span>
+                          )}
+                        </div>
+                      )
+                    )}
+
+                    {/* Pasabay / Batch Order Status */}
+                    {isPasabay && order.status !== OrderStatus.PLACED && (
                       <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-3 text-xs text-indigo-950 flex items-start gap-2.5">
                         <Clock className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
                         <div>
@@ -1306,7 +1380,7 @@ export function CustomerDashboard({
                           </p>
                           <p className="mt-0.5 text-[11px] leading-relaxed">
                             {!order.riderId
-                              ? 'Waiting for Rider to accept batch.'
+                              ? 'Waiting for Active Rider'
                               : `Rider ${order.riderName || ''} accepted${
                                   order.batchRouteName
                                     ? ` (${order.batchRouteName})`
@@ -1432,14 +1506,16 @@ export function CustomerDashboard({
                     )}
 
                     {order.status === OrderStatus.PLACED ? (
-                      <button
-                        type="button"
-                        disabled={!isAccountApproved}
-                        onClick={() => setCancellingOrder(order)}
-                        className="w-full py-2 rounded-xl border border-[#BDDDF4] text-sm font-semibold text-[#0F2438] hover:bg-[#E6F3FD] disabled:opacity-40 cursor-pointer"
-                      >
-                        Cancel Order
-                      </button>
+                      !isNoActiveRider && (
+                        <button
+                          type="button"
+                          disabled={!isAccountApproved}
+                          onClick={() => setCancellingOrder(order)}
+                          className="w-full py-2 rounded-xl border border-[#BDDDF4] text-sm font-semibold text-[#0F2438] hover:bg-[#E6F3FD] disabled:opacity-40 cursor-pointer"
+                        >
+                          Cancel Order
+                        </button>
+                      )
                     ) : (
                       <p className="text-[11px] font-medium text-[#4B6882]">
                         Accepted by merchant — cancellation is no longer available.
@@ -2082,15 +2158,18 @@ export function CustomerDashboard({
             onClearCart();
             setShowCheckoutDialog(false);
           }}
-          onConfirm={(payload) => {
-            onPlaceOrder({
+          onConfirm={async (payload) => {
+            const result = await onPlaceOrder({
               store: checkoutStore,
               ...payload,
             });
-            setShowCheckoutDialog(false);
-            setSelectedStoreId(null);
-            setSelectedStoreMenuCat(null);
-            setSelectedTab(1);
+            if (result.ok) {
+              setShowCheckoutDialog(false);
+              setSelectedStoreId(null);
+              setSelectedStoreMenuCat(null);
+              setSelectedTab(1);
+            }
+            return result;
           }}
         />
       )}
@@ -2438,7 +2517,7 @@ function CheckoutDialog({
     riderToStoreKm: number;
     voucherId?: string;
     voucherDiscount?: number;
-  }) => void;
+  }) => Promise<{ ok: boolean; error?: string }>;
 }) {
   const [address, setAddress] = useState(defaultAddress);
   const [notes, setNotes] = useState('');
@@ -2449,6 +2528,8 @@ function CheckoutDialog({
   >(null);
   const [selectedVoucherId, setSelectedVoucherId] = useState<string>('');
   const [showMethodGuide, setShowMethodGuide] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const pasabayEnabled = pricingConfig.pasabayEnabled !== false;
   const pasuyoEnabled = pricingConfig.pasuyoEnabled !== false;
@@ -2793,19 +2874,27 @@ function CheckoutDialog({
           </div>
         )}
 
+        {submitError && (
+          <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-800">
+            {submitError}
+          </div>
+        )}
+
         <div className="flex justify-between items-center pt-1">
           <div className="flex gap-2">
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={onClearCart}
-              className="px-3 py-2 rounded-xl text-xs font-semibold text-red-600 hover:bg-red-50 cursor-pointer"
+              className="px-3 py-2 rounded-xl text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-40 cursor-pointer"
             >
               Clear
             </button>
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={onDismiss}
-              className="px-3 py-2 rounded-xl text-xs font-semibold text-[#4B6882] hover:bg-[#E6F3FD] cursor-pointer"
+              className="px-3 py-2 rounded-xl text-xs font-semibold text-[#4B6882] hover:bg-[#E6F3FD] disabled:opacity-40 cursor-pointer"
             >
               Back
             </button>
@@ -2813,25 +2902,42 @@ function CheckoutDialog({
           <button
             type="button"
             disabled={
-              address.trim().length < 3 || !store.openStatus || !store.approved
+              isSubmitting ||
+              address.trim().length < 3 ||
+              !store.openStatus ||
+              !store.approved
             }
-            onClick={() =>
-              onConfirm({
-                address,
-                notes,
-                payment,
-                deliveryMethod,
-                customerDeliveryFee: quote.customerDeliveryFee,
-                merchantDeliverySubsidy: quote.merchantSubsidy,
-                distanceKm: quote.storeToCustomerKm,
-                riderToStoreKm: quote.riderToStoreKm,
-                voucherId: appliedVoucher?.id,
-                voucherDiscount: quote.voucherDiscount,
-              })
-            }
-            className="px-4 py-2.5 rounded-xl text-sm font-bold bg-[#0284C7] text-white disabled:opacity-40 cursor-pointer"
+            onClick={async () => {
+              if (isSubmitting) return;
+              setSubmitError(null);
+              setIsSubmitting(true);
+              try {
+                const res = await onConfirm({
+                  address,
+                  notes,
+                  payment,
+                  deliveryMethod,
+                  customerDeliveryFee: quote.customerDeliveryFee,
+                  merchantDeliverySubsidy: quote.merchantSubsidy,
+                  distanceKm: quote.storeToCustomerKm,
+                  riderToStoreKm: quote.riderToStoreKm,
+                  voucherId: appliedVoucher?.id,
+                  voucherDiscount: quote.voucherDiscount,
+                });
+                if (!res.ok) {
+                  setSubmitError(
+                    res.error || 'Hindi na-save ang order. Pakisubukan muli.'
+                  );
+                }
+              } catch {
+                setSubmitError('Hindi na-save ang order. Pakisubukan muli.');
+              } finally {
+                setIsSubmitting(false);
+              }
+            }}
+            className="px-4 py-2.5 rounded-xl text-sm font-bold bg-[#0284C7] hover:bg-[#0369A1] text-white disabled:opacity-40 cursor-pointer"
           >
-            Place Order
+            {isSubmitting ? 'Placing Order...' : 'Place Order'}
           </button>
         </div>
       </div>

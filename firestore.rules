@@ -812,13 +812,6 @@ service cloud.firestore {
         (isApprovedRider() && existing().offeredRiderId == request.auth.uid)
       );
 
-      function isOrderStoreValid(storeId, storeOwnerId) {
-        let storeData = get(/databases/$(database)/documents/stores/$(storeId)).data;
-        return storeData.approved == true &&
-          storeData.openStatus == true &&
-          storeData.ownerId == storeOwnerId;
-      }
-
       allow create: if isSignedIn() &&
         isEmailVerified() &&
         isValidId(orderId) &&
@@ -836,13 +829,25 @@ service cloud.firestore {
           !('voucherId' in incoming()) ||
           incoming().voucherId == '' ||
           (
+            isValidId(incoming().voucherId) &&
             exists(/databases/$(database)/documents/userVouchers/$(incoming().voucherId)) &&
             get(/databases/$(database)/documents/userVouchers/$(incoming().voucherId)).data.userId == request.auth.uid &&
             get(/databases/$(database)/documents/userVouchers/$(incoming().voucherId)).data.used == false
           )
         ) &&
+        (
+          !('offeredRiderId' in incoming()) ||
+          incoming().offeredRiderId == '' ||
+          (
+            isValidId(incoming().offeredRiderId) &&
+            exists(/databases/$(database)/documents/riders/$(incoming().offeredRiderId))
+          )
+        ) &&
         isApprovedUser() &&
-        isOrderStoreValid(incoming().storeId, incoming().storeOwnerId);
+        exists(/databases/$(database)/documents/stores/$(incoming().storeId)) &&
+        get(/databases/$(database)/documents/stores/$(incoming().storeId)).data.approved == true &&
+        get(/databases/$(database)/documents/stores/$(incoming().storeId)).data.openStatus == true &&
+        get(/databases/$(database)/documents/stores/$(incoming().storeId)).data.ownerId == incoming().storeOwnerId;
 
       function isValidOrderUpdateFields(data) {
         let changed = data.diff(existing()).affectedKeys();
@@ -919,9 +924,8 @@ service cloud.firestore {
               incoming().status in ['ACCEPTED_CALL_PENDING', 'PREPARING', 'READY_FOR_PICKUP', 'CANCELLED']
             ) &&
             (
-              !('pasabayBatchStaged' in existing()) ||
-              existing().pasabayBatchStaged != true ||
-              !(incoming().status in ['PREPARING', 'READY_FOR_PICKUP']) ||
+              incoming().status == existing().status ||
+              !(incoming().status in ['ACCEPTED_CALL_PENDING', 'PREPARING', 'READY_FOR_PICKUP']) ||
               existing().riderId != ''
             ) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -940,20 +944,12 @@ service cloud.firestore {
               'merchantFollowUpAt', 'merchantFollowUpNote', 'updatedAt'
             ])
           ) ||
-          // Rider claims an order explicitly offered to them (no grabbing)
+          // Rider claims an order explicitly offered to them (no grabbing) — allowed from PLACED onward for all methods
           (
             isApprovedRider() &&
             existing().riderId == '' &&
             existing().offeredRiderId == request.auth.uid &&
-            (
-              existing().status in ['PREPARING', 'READY_FOR_PICKUP'] ||
-              (
-                existing().deliveryMethod == 'PASABAY' &&
-                'pasabayBatchStaged' in existing() &&
-                existing().pasabayBatchStaged == true &&
-                existing().status in ['PLACED', 'ACCEPTED_CALL_PENDING']
-              )
-            ) &&
+            existing().status in ['PLACED', 'ACCEPTED_CALL_PENDING', 'PREPARING', 'READY_FOR_PICKUP'] &&
             incoming().riderId == request.auth.uid &&
             incoming().offeredRiderId == '' &&
             incoming().status == existing().status &&
@@ -975,17 +971,14 @@ service cloud.firestore {
               'offeredRiderId', 'offerExpiresAt', 'declinedRiderIds', 'trackingNote', 'updatedAt'
             ])
           ) ||
-          // Assigned Rider updates tracking & completes delivery (proof photo mandatory)
+          // Assigned Rider updates tracking & completes delivery (proof photo mandatory; must wait until READY_FOR_PICKUP)
           (
             isApprovedRider() &&
             existing().riderId == request.auth.uid &&
             !(existing().status in ['DELIVERED', 'CANCELLED']) &&
             incoming().riderId == existing().riderId &&
             incoming().status in ['PICKED_UP', 'ON_THE_WAY', 'DELIVERED'] &&
-            (
-              existing().deliveryMethod != 'PASABAY' ||
-              !(existing().status in ['PLACED', 'ACCEPTED_CALL_PENDING', 'PREPARING'])
-            ) &&
+            !(existing().status in ['PLACED', 'ACCEPTED_CALL_PENDING', 'PREPARING']) &&
             (
               incoming().status != 'DELIVERED' ||
               ('deliveryProofImage' in incoming() && incoming().deliveryProofImage is string && incoming().deliveryProofImage.size() > 10)
